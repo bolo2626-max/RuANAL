@@ -1,0 +1,102 @@
+{
+  "browser": "158.0.8127.0",
+  "synthetic_only": true,
+  "setup": "Case decisions through HTTP; navigation, article authoring and approval through the actual UI.",
+  "checks": [
+    {
+      "name": "desktop_feed_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 1440,
+      "document": 1440
+    },
+    {
+      "name": "ui_start_from_ua_without_auto_verdict",
+      "passed": true
+    },
+    {
+      "name": "ui_ru_entry_proposes_existing_case_without_automatic_merge",
+      "passed": true
+    },
+    {
+      "name": "published_case_prepared_with_explicit_limits",
+      "passed": true
+    },
+    {
+      "name": "desktop_case_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 1440,
+      "document": 1440
+    },
+    {
+      "name": "mobile_case_390_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "mobile_versions_stacked_inside_claim",
+      "passed": true,
+      "viewport": 390
+    },
+    {
+      "name": "mobile_article_390_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "ui_generate_edit_save_submit_article",
+      "passed": true
+    },
+    {
+      "name": "ui_independent_editor_approval",
+      "passed": true,
+      "article_version": 5
+    },
+    {
+      "name": "offline_clears_article_and_grounds",
+      "passed": true
+    },
+    {
+      "name": "online_revalidates_saved_server_version",
+      "passed": true
+    },
+    {
+      "name": "no_application_browser_persistence",
+      "passed": true,
+      "local": 0,
+      "session": 0,
+      "indexed": 0,
+      "workers": 0
+    },
+    {
+      "name": "journalist_raw_direct_request_denied",
+      "passed": true,
+      "status": 403
+    },
+    {
+      "name": "server_withdrawal_clears_open_dependent_article",
+      "passed": true
+    },
+    {
+      "name": "back_navigation_does_not_restore_withdrawn_article",
+      "passed": true
+    },
+    {
+      "name": "withdrawn_article_get_410_no_store",
+      "passed": true
+    }
+  ],
+  "screenshots": [
+    "01-editor-feed.png",
+    "02-journalist-case.png",
+    "03-mobile-case.png",
+    "03b-mobile-claim.png",
+    "03c-mobile-sources.png",
+    "04-mobile-article.png",
+    "05-article-preview.png",
+    "06-withdrawn-view.png"
+  ],
+  "passed": true,
+  "screenshot_directory": "screenshots/investigation"
+}

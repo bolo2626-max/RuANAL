@@ -1,0 +1,47 @@
+{
+  "scenario": "Вымышленный разбор утверждений → черновик материала → отдельное утверждение → уточнение → отзыв",
+  "source_adapter": "synthetic; live connections not verified",
+  "generator_status": {
+    "adapter": "approved-projection-template-v1",
+    "mode": "test_template",
+    "live_model_connected": false,
+    "message": "Учебный составитель по утверждённым сведениям. Языковая модель не подключена."
+  },
+  "video": "Только учебное текстовое описание. Настоящее видео не анализировалось.",
+  "entry_paths": {
+    "ua": {
+      "case_id": "case_4ebc0bb391e147f19764e25ad58441aa",
+      "origin_stream": "ua"
+    },
+    "ru": {
+      "case_id": "case_ce9a43281e494a00b9e88037edac3d44",
+      "origin_stream": "ru",
+      "existing_case_suggested_first": true
+    }
+  },
+  "seed_retry_same_case": true,
+  "case_versions": {
+    "first": 10,
+    "corrected": 16
+  },
+  "source_counts": {
+    "publications": 5,
+    "known_chains": 6
+  },
+  "article": {
+    "id": "art_6cf10b3ae2774aec816aa22b40358ea4",
+    "first_approved_version": 5,
+    "rechecked_approved_version": 9,
+    "separate_variant_id": "art_1073b162d83c4f58a3abf1851f4061b7"
+  },
+  "checks": {
+    "raw_and_editor_drafts": 403,
+    "unpublished_correction_did_not_change_projection": true,
+    "unpublished_correction_did_not_change_article_basis": true,
+    "manual_work_preserved_on_regeneration_and_rebase": true,
+    "old_case_and_article_lease_after_new_publication": 409,
+    "withdrawn_case_and_dependent_article": 410,
+    "withdrawn_article_omitted_from_list": true,
+    "other_case_remains_readable": true
+  }
+}

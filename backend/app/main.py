@@ -399,6 +399,14 @@ def create_app(config=None) -> FastAPI:
     from .auth import AuthStore, COOKIE_NAME, get_actor, require_editor
     from .workflow.routes import router as workflow_router
     from .workflow.store import WorkflowStore
+    # Import the additive models before WorkflowStore creates the shared schema.
+    # Original observations remain in workflow.Message/Claim; there is no second
+    # source database and old comparison assessments are not reinterpreted.
+    from .casework import models as casework_models
+    from .casework.routes import router as casework_router
+    from .casework.store import CaseworkStore
+    from .articles.routes import router as articles_router
+    from .articles.store import ArticleStore
 
     current = config or get_settings()
 
@@ -406,6 +414,8 @@ def create_app(config=None) -> FastAPI:
     async def lifespan(application):
         application.state.auth = AuthStore(current)
         application.state.workflow = WorkflowStore(current)
+        application.state.casework = CaseworkStore(application.state.workflow)
+        application.state.articles = ArticleStore(application.state.workflow, application.state.casework)
         try:
             yield
         finally:
@@ -415,7 +425,7 @@ def create_app(config=None) -> FastAPI:
             elif hasattr(workflow, "engine"):
                 workflow.engine.dispose()
 
-    application = FastAPI(title="RuANAL Editorial API", version="0.2.0", lifespan=lifespan,
+    application = FastAPI(title="RuANAL Editorial API", version="0.3.0", lifespan=lifespan,
                           docs_url="/docs" if current.demo_mode else None,
                           redoc_url=None, openapi_url="/openapi.json" if current.demo_mode else None)
     application.state.settings = current
@@ -487,7 +497,7 @@ def create_app(config=None) -> FastAPI:
 
     @application.get("/api/config")
     def public_config():
-        return {"demo_mode": current.demo_mode, "lease_seconds": current.lease_seconds,
+        return {"demo_mode": current.demo_mode, "casework_enabled": True, "lease_seconds": current.lease_seconds,
                 "renew_seconds": current.renew_seconds, "check_timeout_seconds": current.check_timeout_seconds}
 
     @application.post("/api/login")
@@ -530,6 +540,8 @@ def create_app(config=None) -> FastAPI:
         return {"status": "restored"}
 
     application.include_router(workflow_router)
+    application.include_router(casework_router)
+    application.include_router(articles_router)
     application.include_router(legacy_router)
     for route, directory in (("/media_ru", current.media_ru_dir), ("/media_ua", current.media_ua_dir)):
         if directory and Path(directory).is_dir():
