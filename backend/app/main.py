@@ -399,6 +399,8 @@ def create_app(config=None) -> FastAPI:
     from .auth import AuthStore, COOKIE_NAME, get_actor, require_editor
     from .workflow.routes import router as workflow_router
     from .workflow.store import WorkflowStore
+    from .workflow.models import Event, Message
+    from sqlalchemy import select
     # Import the additive models before WorkflowStore creates the shared schema.
     # Original observations remain in workflow.Message/Claim; there is no second
     # source database and old comparison assessments are not reinterpreted.
@@ -407,25 +409,45 @@ def create_app(config=None) -> FastAPI:
     from .casework.store import CaseworkStore
     from .articles.routes import router as articles_router
     from .articles.store import ArticleStore
+    from .ai_review import models as ai_review_models
+    from .ai_review.collector import CollectorIntake
+    from .ai_review.provider import AiReviewEngine
+    from .ai_review.routes import router as ai_review_router
+    from .ai_review.store import AiReviewStore
 
     current = config or get_settings()
 
     @asynccontextmanager
     async def lifespan(application):
-        application.state.auth = AuthStore(current)
+        CollectorIntake.validate_storage_settings(current)
         application.state.workflow = WorkflowStore(current)
+        # A known-password demo must not open an existing working observation
+        # store just because an operator changed one environment flag. Check
+        # before creating/opening the authentication store or serving requests.
+        if current.demo_mode:
+            with application.state.workflow._transaction() as session:
+                has_working_data = (session.scalar(select(Message.id).where(Message.synthetic.is_(False)).limit(1)) is not None
+                                    or session.scalar(select(Event.id).where(Event.synthetic.is_(False)).limit(1)) is not None)
+            if has_working_data:
+                application.state.workflow.close()
+                raise RuntimeError("Учебный режим не может открыть хранилище с рабочими материалами. Используйте отдельную учебную базу.")
+        application.state.auth = AuthStore(current)
         application.state.casework = CaseworkStore(application.state.workflow)
         application.state.articles = ArticleStore(application.state.workflow, application.state.casework)
+        application.state.ai_review = AiReviewStore(application.state.workflow, application.state.casework, AiReviewEngine(current))
+        application.state.collector = CollectorIntake(current, application.state.workflow, application.state.casework)
         try:
             yield
         finally:
+            application.state.ai_review.close()
+            application.state.collector.close()
             workflow = application.state.workflow
             if hasattr(workflow, "close"):
                 workflow.close()
             elif hasattr(workflow, "engine"):
                 workflow.engine.dispose()
 
-    application = FastAPI(title="RuANAL Editorial API", version="0.3.0", lifespan=lifespan,
+    application = FastAPI(title="RuANAL Editorial API", version="0.4.0", lifespan=lifespan,
                           docs_url="/docs" if current.demo_mode else None,
                           redoc_url=None, openapi_url="/openapi.json" if current.demo_mode else None)
     application.state.settings = current
@@ -449,6 +471,8 @@ def create_app(config=None) -> FastAPI:
                     journalist_path = path.startswith("/api/journalist/") or path in ("/api/session", "/api/logout")
                     if not journalist_path and actor.role != "editor":
                         raise HTTPException(403, "Доступно только редактору")
+                    if current.demo_mode and path.startswith(("/api/items", "/api/sources", "/api/tags/", "/api/keywords/", "/media_ru", "/media_ua")):
+                        raise HTTPException(403, "Рабочий сборщик и его медиа недоступны с учебным доступом. Используйте закрытый рабочий режим.")
                     if request.method not in ("GET", "HEAD", "OPTIONS"):
                         supplied = request.headers.get("x-csrf-token", "")
                         if not hmac.compare_digest(supplied.encode(), csrf.encode()):
@@ -497,7 +521,7 @@ def create_app(config=None) -> FastAPI:
 
     @application.get("/api/config")
     def public_config():
-        return {"demo_mode": current.demo_mode, "casework_enabled": True, "lease_seconds": current.lease_seconds,
+        return {"demo_mode": current.demo_mode, "casework_enabled": True, "ai_review_enabled": True, "lease_seconds": current.lease_seconds,
                 "renew_seconds": current.renew_seconds, "check_timeout_seconds": current.check_timeout_seconds}
 
     @application.post("/api/login")
@@ -542,6 +566,7 @@ def create_app(config=None) -> FastAPI:
     application.include_router(workflow_router)
     application.include_router(casework_router)
     application.include_router(articles_router)
+    application.include_router(ai_review_router)
     application.include_router(legacy_router)
     for route, directory in (("/media_ru", current.media_ru_dir), ("/media_ua", current.media_ua_dir)):
         if directory and Path(directory).is_dir():

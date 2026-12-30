@@ -399,11 +399,31 @@ def test_journalist_cannot_read_raw_drafts_legacy_or_existing_media(pilot, path)
 
 
 @pytest.mark.parametrize("prefix", ["media_ru", "media_ua"])
-def test_editor_can_read_real_test_media_so_denial_is_not_a_missing_file(pilot, prefix):
-    response = pilot.editor.request("GET", f"/{prefix}/restricted-fixture.txt")
-    assert response.status_code == 200, response.text
-    assert response.text == "EDITOR_ONLY_MEDIA_SENTINEL"
-    assert "no-store" in response.headers.get("cache-control", "")
+def test_editor_can_read_real_test_media_so_denial_is_not_a_missing_file(pilot, prefix, tmp_path):
+    from app.main import create_app
+
+    # Source media now requires the configured realm; known-password demo
+    # identities may not read arbitrary media directories, even as editors.
+    settings = pilot.settings.model_copy(update={
+        "demo_mode": False, "editor_password": "editor-source-fixture",
+        "journalist_password": "journalist-source-fixture",
+        "auth_database_path": str(tmp_path / "configured-media-sessions.sqlite3"),
+    })
+    app = create_app(settings)
+    with TestClient(app) as editor:
+        response = editor.post("/api/login", json={"username": "editor", "password": "editor-source-fixture"})
+        assert response.status_code == 200, response.text
+        response = editor.get(f"/{prefix}/restricted-fixture.txt")
+        assert response.status_code == 200, response.text
+        assert response.text == "EDITOR_ONLY_MEDIA_SENTINEL"
+        assert "no-store" in response.headers.get("cache-control", "")
+        journalist = TestClient(app)
+        try:
+            response = journalist.post("/api/login", json={"username": "journalist", "password": "journalist-source-fixture"})
+            assert response.status_code == 200, response.text
+            assert journalist.get(f"/{prefix}/restricted-fixture.txt").status_code == 403
+        finally:
+            journalist.close()
 
 
 def test_journalist_cannot_mutate_editorial_state_even_with_valid_own_csrf(pilot):

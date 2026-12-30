@@ -129,15 +129,23 @@ class CaseworkStore:
             document = self.workflow._raw_document(session, message)
             document["related_cases"] = self._related(session, message.id)
             items.append(document)
+        working_messages = [message for message in all_messages if not message.synthetic]
+        synthetic_messages = [message for message in all_messages if message.synthetic]
+        if working_messages:
+            source_message = "В хранилище есть рабочие наблюдения. Последний статус чтения коллектора показывается отдельно; учебные публикации помечены явно."
+            adapter = "mixed-observations" if synthetic_messages else "legacy-mysql"
+        else:
+            source_message = "Вымышленные учебные наблюдения. Видеофайла нет. Рабочие подключения не проверены." if self.workflow.demo_mode else "Показаны только уже импортированные наблюдения. Живое подключение не проверено."
+            adapter = "casework-synthetic-fixtures" if self.workflow.demo_mode else "authorized-observations"
         return {
-            "items": items, "synthetic": self.workflow.demo_mode,
+            "items": items, "synthetic": bool(synthetic_messages) and not working_messages if all_messages else self.workflow.demo_mode,
             "source_status": {
-                "adapter": "casework-synthetic-fixtures" if self.workflow.demo_mode else "authorized-observations",
-                "connected": self.workflow.demo_mode, "live_verified": False,
+                "adapter": adapter,
+                "connected": self.workflow.demo_mode and not working_messages, "live_verified": False,
                 "last_import_at": max((item.received_at for item in all_messages), default=None),
                 "message_count": len(all_messages),
-                "message": "Вымышленные учебные наблюдения. Видеофайла нет. Рабочие подключения не проверены."
-                           if self.workflow.demo_mode else "Показаны только уже импортированные наблюдения. Живое подключение не проверено.",
+                "synthetic_count": len(synthetic_messages), "working_count": len(working_messages),
+                "message": source_message,
             },
         }
 
@@ -169,14 +177,14 @@ class CaseworkStore:
             "checks": {name: {"status": "unreviewed", "note": ""} for name in ("origin", "location", "time", "integrity")},
         }
 
-    def _append_proposals(self, session: Session, value: Case, message_ids: list[str]) -> None:
+    def _append_proposals(self, session: Session, value: Case, message_ids: list[str], *, preserve_existing: bool = False) -> None:
         draft = deepcopy(value.draft)
         known_sources = {source_id for claim in draft["claims"] for source_id in claim["source_claim_ids"]}
         evidence_by_message = {evidence["message_id"]: evidence for evidence in draft["evidence"]}
         # A known claim-origin chain + exact structured predicate/value may
         # propose a common bucket. Wording alone never establishes equivalence.
         groups = {}
-        for claim in draft["claims"]:
+        for claim in ([] if preserve_existing else draft["claims"]):
             sources = [session.get(Claim, source_id) for source_id in claim["source_claim_ids"]]
             keys = {(item.chain_id, item.attributes.get("predicate"), _digest(item.attributes.get("value")))
                     for item in sources if item is not None and item.chain_id and item.attributes.get("predicate")}
@@ -213,6 +221,70 @@ class CaseworkStore:
                     claim["evidence_links"].append({"evidence_id": evidence["id"], "relation": "context", "explanation": ""})
                 known_sources.add(source.id)
         value.draft = draft
+
+    @staticmethod
+    def _collector_identity(message: Message) -> tuple[str, str, str] | None:
+        metadata = message.source_metadata or {}
+        if message.synthetic or message.adapter != "legacy-mysql":
+            return None
+        identity, table = metadata.get("collector_id"), metadata.get("source_table")
+        if not isinstance(identity, (str, int)) or not str(identity) or table != f"content_items_{message.stream}":
+            return None
+        return message.stream, table, str(identity)
+
+    def _on_collector_import(self, session: Session, new_messages: list[Message], actor: str) -> dict[str, int]:
+        """Propose new immutable versions inside the source import transaction.
+
+        Identity comes from the fixed collector table and row, never from
+        semantic similarity. Earlier source links and per-claim decisions are
+        retained verbatim; new versions start as separate unverified proposals.
+        """
+        incoming: dict[tuple[str, str, str], list[Message]] = {}
+        for message in new_messages:
+            identity = self._collector_identity(message)
+            if identity is not None:
+                incoming.setdefault(identity, []).append(message)
+        counts = {"updated_cases": 0, "inserted_case_links": 0}
+        if not incoming:
+            return counts
+        for value in session.scalars(select(Case).where(Case.synthetic.is_(False)).order_by(Case.id)).all():
+            previous: dict[tuple[str, str, str], list[tuple[CaseLink, Message]]] = {}
+            existing_ids = set()
+            for link in self._links(session, value):
+                message = session.get(Message, link.message_id)
+                existing_ids.add(link.message_id)
+                identity = self._collector_identity(message)
+                if identity is not None:
+                    previous.setdefault(identity, []).append((link, message))
+            additions = []
+            for identity, versions in incoming.items():
+                if identity not in previous:
+                    continue
+                earlier = sorted(previous[identity], key=lambda entry: (entry[1].received_at, entry[1].id))
+                previous_link = earlier[-1][0]
+                for message in versions:
+                    if message.id not in existing_ids:
+                        additions.append((message, previous_link.kind, [entry[1].id for entry in earlier]))
+                        existing_ids.add(message.id)
+            if not additions:
+                continue
+            self._bump(session, value, value.working_version)
+            for message, kind, prior_ids in additions:
+                session.add(CaseLink(
+                    id=_id("cl_"), case_id=value.id, message_id=message.id, kind=kind, status="pending",
+                    reason="Коллектор сохранил новую версию ранее связанной публикации. Изменения и связь ещё не проверены редактором.",
+                    signals=["Совпадают поток, таблица и идентификатор публикации коллектора.",
+                             "Это предложение связи новой версии, а не подтверждение её содержания."],
+                ))
+            session.flush()
+            self._append_proposals(session, value, [message.id for message, _kind, _prior in additions], preserve_existing=True)
+            self._record(session, value, "source_imported", actor, adapter="legacy-mysql", stage="collector",
+                         messages=[message.id for message, _kind, _prior in additions],
+                         source_versions=[{"message_id": message.id, "previous_message_ids": prior_ids}
+                                          for message, _kind, prior_ids in additions])
+            counts["updated_cases"] += 1
+            counts["inserted_case_links"] += len(additions)
+        return counts
 
     def _search(self, session: Session, value: Case) -> list[str]:
         existing = {item.message_id: item for item in self._links(session, value)}
@@ -555,9 +627,14 @@ class CaseworkStore:
                     chains.add(source.chain_id)
                     message_chains.setdefault(message.id, set()).add(source.chain_id)
                 message_claim_texts.setdefault(message.id, []).append(claim["text"])
+                reviewed_role = source.attributes.get("reporting_role") if (
+                    source.attributes.get("derived_origin") == "ai_review" and source.attributes.get("reviewed_by")
+                ) else None
+                if reviewed_role not in {"assertion", "reprint", "translation", "citation", "correction", "unknown"}:
+                    reviewed_role = None
                 attribution = {"source_name": message.source_name, "stream": message.stream,
                                "published_at": message.published_at, "chain_id": source.chain_id,
-                               "reporting_role": CaseworkStore._reporting_role(message, source.id),
+                               "reporting_role": reviewed_role or CaseworkStore._reporting_role(message, source.id),
                                "material_relation": links[message.id].kind}
                 fingerprint = _digest(attribution)
                 if fingerprint not in seen_attributions:

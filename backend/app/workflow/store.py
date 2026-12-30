@@ -14,7 +14,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from threading import RLock
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from pydantic import ValidationError
 from sqlalchemy import create_engine, event as sqlalchemy_event, func, select, update
@@ -246,11 +246,14 @@ class WorkflowStore:
         adapter = SyntheticAdapter()
         return self.import_batch(adapter.read_batch(stage), actor=actor, adapter_name=adapter.name)
 
-    def import_batch(self, batch: dict[str, Any], *, actor: Any, adapter_name: str) -> dict[str, Any]:
+    def import_batch(self, batch: dict[str, Any], *, actor: Any, adapter_name: str,
+                     on_imported: Callable[[Session, list[Message], str, dict[str, Any]], dict[str, int] | None] | None = None) -> dict[str, Any]:
         """Idempotently ingest already-authorized source observations.
 
         There is deliberately no public route accepting arbitrary URLs/SQL or
-        arbitrary source batches. The synthetic route is the only wired adapter.
+        arbitrary source batches. The optional trusted callback is internal
+        integration code, never a request field. It shares this transaction;
+        any callback failure rolls back observations and downstream changes.
         """
         actor_name = _editor_name(actor)
         try:
@@ -356,6 +359,10 @@ class WorkflowStore:
                 self._append_proposals(session, value, additions.get(value.id, []))
                 self._record(session, value, "source_imported", actor_name,
                              adapter=adapter_name, stage=counts["stage"], messages=additions.get(value.id, []))
+            if on_imported is not None:
+                downstream_counts = on_imported(session, new_messages, actor_name, deepcopy(counts))
+                if downstream_counts:
+                    counts.update(downstream_counts)
             response = self._workspace(session)
             response["import"] = counts
             return response

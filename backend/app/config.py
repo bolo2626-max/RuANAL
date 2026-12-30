@@ -1,5 +1,6 @@
 from functools import lru_cache
-from pydantic import Field, model_validator
+from typing import Literal
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -23,6 +24,23 @@ class Settings(BaseSettings):
     check_timeout_seconds: int = Field(5, ge=1, le=15, validation_alias="RUANAL_CHECK_TIMEOUT_SECONDS")
     media_ru_dir: str | None = Field(None, validation_alias="RUANAL_MEDIA_RU_DIR")
     media_ua_dir: str | None = Field(None, validation_alias="RUANAL_MEDIA_UA_DIR")
+    ai_mode: Literal["disabled", "demo", "openai_compatible"] = Field("disabled", validation_alias="RUANAL_AI_MODE")
+    ai_base_url: str = Field("https://api.openai.com/v1", validation_alias="RUANAL_AI_BASE_URL")
+    ai_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="RUANAL_AI_API_KEY", repr=False)
+    ai_model: str = Field("", max_length=200, validation_alias="RUANAL_AI_MODEL")
+    ai_embedding_model: str = Field("", max_length=200, validation_alias="RUANAL_AI_EMBEDDING_MODEL")
+    ai_allow_source_processing: bool = Field(False, validation_alias="RUANAL_AI_ALLOW_SOURCE_PROCESSING")
+    ai_timeout_seconds: int = Field(60, ge=2, le=180, validation_alias="RUANAL_AI_TIMEOUT_SECONDS")
+    ai_max_messages: int = Field(200, ge=2, le=500, validation_alias="RUANAL_AI_MAX_MESSAGES")
+    ai_top_k: int = Field(12, ge=2, le=24, validation_alias="RUANAL_AI_TOP_K")
+    ai_max_text_chars: int = Field(6000, ge=200, le=12000, validation_alias="RUANAL_AI_MAX_TEXT_CHARS")
+    ai_max_output_tokens: int = Field(7000, ge=1000, le=16000, validation_alias="RUANAL_AI_MAX_OUTPUT_TOKENS")
+    ai_response_format: Literal["json_schema", "json_object"] = Field("json_schema", validation_alias="RUANAL_AI_RESPONSE_FORMAT")
+    ai_token_limit_field: Literal["max_completion_tokens", "max_tokens"] = Field("max_completion_tokens", validation_alias="RUANAL_AI_TOKEN_LIMIT_FIELD")
+    collector_enabled: bool = Field(False, validation_alias="RUANAL_COLLECTOR_ENABLED")
+    collector_source_timezone: str = Field("", max_length=100, validation_alias="RUANAL_COLLECTOR_SOURCE_TIMEZONE")
+    collector_lookback_days: int = Field(7, ge=1, le=30, validation_alias="RUANAL_COLLECTOR_LOOKBACK_DAYS")
+    collector_limit_per_stream: int = Field(100, ge=1, le=500, validation_alias="RUANAL_COLLECTOR_LIMIT_PER_STREAM")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", populate_by_name=True, extra="ignore")
 

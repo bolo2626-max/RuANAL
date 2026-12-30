@@ -30,6 +30,25 @@ def reject(response, statuses=(409, 422)):
     return data
 
 
+def test_editor_can_clear_current_feedback_without_erasing_earlier_history(pilot):
+    _, _, article = prepare_article(pilot)
+    article = submit_article(pilot.journalist, article)
+    note = "Замечание редактора, которое затем будет явно снято."
+    article = ok(pilot.editor.request("POST", f"/api/editor/articles/{article['id']}/review", json={
+        "expected_version": article["working_version"], "reviews": [], "decision": "review", "note": note,
+    }))["article"]
+    assert get_article(pilot.journalist, article["id"])["review_note"] == note
+    cleared = ok(pilot.editor.request("POST", f"/api/editor/articles/{article['id']}/review", json={
+        "expected_version": article["working_version"], "reviews": [], "decision": "review", "note": "",
+    }))["article"]
+    visible = get_article(pilot.journalist, article["id"])
+    assert visible["working_version"] == cleared["working_version"]
+    assert visible["review_note"] == ""
+    notes = [entry["note"] for entry in visible["history"] if entry["action"] == "reviewed"]
+    assert note in notes
+    assert notes[-1] == ""
+
+
 def test_article_creation_requires_published_current_allowed_source(pilot):
     current = prepare_case(pilot, publish=False)
     reject(pilot.journalist.request("POST", "/api/journalist/articles", json={

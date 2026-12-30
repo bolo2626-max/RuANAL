@@ -35,7 +35,7 @@ class ArticleStore:
     @property
     def generator_status(self):
         return {"adapter": self.generator.name, "mode": "test_template", "live_model_connected": False,
-                "message": "Учебный составитель по утверждённым сведениям. Языковая модель не подключена."}
+                "message": "Черновик составлен по шаблону из утверждённых сведений. ИИ для написания текста здесь не используется."}
 
     @staticmethod
     def _actor(actor):
@@ -134,7 +134,7 @@ class ArticleStore:
         # These are explicit messages to the author, not private investigation
         # notes. The review UI labels their audience before the editor saves.
         article["review_note"] = next((entry["note"] for entry in reversed(article["history"])
-                                       if entry["action"] in {"reviewed", "changes_requested"} and entry["note"]), "")
+                                       if entry["action"] in {"reviewed", "changes_requested"}), "")
         lease = self.workflow._lease(row.working_version)
         lease["case_revision"] = current["revision"] if current else row.source_revision
         return {"article": article, "lease": lease}

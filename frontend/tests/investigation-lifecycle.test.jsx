@@ -44,14 +44,23 @@ function lease(revision, caseRevision) {
 }
 
 function mockServer() {
-  const server = { case: caseFixture(), article: articleFixture(), articles: [articleFixture()], requests: [], unexpected: [], pendingArticle: null, pendingArticleList: null, pendingSave: null, pendingLease: null, failLease: false, rejectSave: false };
+  const server = { role: 'journalist', case: caseFixture(), article: articleFixture(), articles: [articleFixture()], requests: [], unexpected: [], pendingArticle: null, pendingArticleList: null, pendingSave: null, pendingLease: null, failLease: false, rejectSave: false };
   server.fetch = vi.fn(async (url, options = {}) => {
-    const path = new URL(String(url), 'http://fixture.local').pathname;
+    let path = new URL(String(url), 'http://fixture.local').pathname;
     const method = options.method || 'GET';
     const body = options.body ? JSON.parse(options.body) : undefined;
     server.requests.push({ path, method, body, signal: options.signal });
     if (path === '/api/config') return response({ casework_enabled: true, demo_mode: true, lease_seconds: 60, renew_seconds: 20, check_timeout_seconds: 5 });
-    if (path === '/api/session') return response({ user: { username: 'journalist', role: 'journalist' }, csrf_token: 'fixture-csrf', demo_mode: true });
+    if (path === '/api/session') return response({ user: { username: server.role, role: server.role }, csrf_token: 'fixture-csrf', demo_mode: true });
+    if (path === '/api/editor/ai/status') return response({ mode: 'disabled', available: false, live_model_connected: false });
+    if (path === '/api/editor/casework/collector/status') return response({ enabled: false, available: false, live_verified: false });
+    if (path === '/api/editor/casework/feed') return response({ items: [], synthetic: true });
+    if (path.startsWith('/api/editor/articles')) path = path.replace('/api/editor/articles', '/api/journalist/articles');
+    if (path === '/api/journalist/articles/article_demo/review' && method === 'POST') {
+      server.article = { ...server.article, working_version: server.article.working_version + 1, revision: server.article.revision + 1, review_note: body.note, reviews: Object.fromEntries(body.reviews.map((review) => [review.section_id, { status: review.status, note: review.note }])) };
+      server.articles = [server.article];
+      return response({ article: server.article, lease: lease(server.article.working_version, server.article.current_case_revision) });
+    }
     if (path === '/api/journalist/cases' && method === 'GET') return response({ items: [server.case], synthetic: true });
     if (path === '/api/journalist/cases/case_demo' && method === 'GET') return response({ case: server.case, lease: lease(server.case.revision) });
     if (path === '/api/journalist/cases/case_demo/lease') return response({ lease: lease(server.case.revision) });
@@ -198,4 +207,40 @@ describe('casework and article privacy lifecycle', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_001); }); closed();
     await act(async () => { server.pendingSave.resolve(response({ article: server.article, lease: lease(2, 3) })); }); await settle(); closed();
   });
+
+  it('saves an editor comment on its own and preserves or clears its explicit baseline safely', async () => {
+    server.role = 'editor';
+    server.article.review_status = 'in_review';
+    server.article.review_note = 'Ранее сохранённый общий комментарий.';
+    server.article.reviews = Object.fromEntries(Object.keys(server.article.reviews).map((id) => [id, { status: 'reviewed', note: 'Формулировка сверена.' }]));
+    server.articles = [server.article];
+    await mount(); await click(button('3Материал')); await click(button('Открыть материал'));
+    const textarea = (caption) => [...host.querySelectorAll('label')].find((label) => label.firstChild?.textContent === caption)?.querySelector('textarea');
+    async function fillNote(element, value) { const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set; await act(async () => { setter.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })); }); }
+    expect(textarea('Комментарий к материалу').value).toBe('Ранее сохранённый общий комментарий.');
+    await fillNote(textarea('Обоснование редакционной проверки'), 'Уточнена проверка заголовка.');
+    await click(button('Сохранить проверку разделов'));
+    expect(server.article.review_note).toBe('Ранее сохранённый общий комментарий.');
+    await fillNote(textarea('Комментарий к материалу'), 'Только новый общий комментарий.');
+    expect(button('Сохранить проверку разделов').disabled).toBe(false);
+    expect(button('Утвердить версию материала').disabled).toBe(true);
+    expect(button('3Материал').disabled).toBe(true);
+    expect(button('Подготовить отдельный вариант').disabled).toBe(true);
+    expect([...host.querySelectorAll('input')].find((input) => input.value === ARTICLE_TITLE).disabled).toBe(true);
+    await click(button('Отменить несохранённые правки'));
+    expect(textarea('Комментарий к материалу').value).toBe('Ранее сохранённый общий комментарий.');
+    expect(button('Утвердить версию материала').disabled).toBe(false);
+    await fillNote(textarea('Комментарий к материалу'), 'Только новый общий комментарий.');
+    await click(button('Сохранить проверку разделов'));
+    expect(server.article.review_note).toBe('Только новый общий комментарий.');
+    expect(button('3Материал').disabled).toBe(false);
+    expect(button('Утвердить версию материала').disabled).toBe(false);
+    await fillNote(textarea('Комментарий к материалу'), '');
+    expect(button('Сохранить проверку разделов').disabled).toBe(false);
+    await click(button('Сохранить проверку разделов'));
+    expect(server.article.review_note).toBe('');
+    const saves = server.requests.filter((request) => request.path === '/api/editor/articles/article_demo/review');
+    expect(saves.map((request) => request.body.note)).toEqual(['Ранее сохранённый общий комментарий.', 'Только новый общий комментарий.', '']);
+  });
+
 });
