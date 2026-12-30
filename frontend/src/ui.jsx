@@ -57,7 +57,7 @@ export function Icon({ name = 'document', size = 20, className = '' }) {
 export function Brand({ compact = false }) {
   return <div className={`brand ${compact ? 'brand-compact' : ''}`}>
     <span className="brand-symbol" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M4 5h8v18H4zM16 5h8v18h-8z" stroke="currentColor" strokeWidth="1.6" /><path d="M8 10h4M16 10h4M8 15h4M16 15h4M12 19h4" stroke="currentColor" strokeWidth="1.6" /></svg></span>
-    <span className="brand-name">RuANAL<span className="brand-subtitle">редакционное сравнение</span></span>
+    <span className="brand-name">RuANAL<span className="brand-subtitle">проверка утверждений</span></span>
   </div>;
 }
 

@@ -106,7 +106,7 @@ function EventReview({ event, busy, onMutation, onRefresh, onDirtyChange }) {
   </div>;
 }
 
-export default function EditorWorkspace({ api, demoMode, initialId, onNavigate }) {
+export default function EditorWorkspace({ api, demoMode, initialId, onNavigate, onDirtyChange }) {
   const [workspace, setWorkspace] = useState(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [workspaceError, setWorkspaceError] = useState(null);
@@ -117,6 +117,7 @@ export default function EditorWorkspace({ api, demoMode, initialId, onNavigate }
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const [dirty, setDirty] = useState(false);
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const [selectionIntent, setSelectionIntent] = useState(null);
   const [search, setSearch] = useState('');
   const listGeneration = useRef(0);
