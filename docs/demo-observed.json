@@ -1,0 +1,49 @@
+{
+  "ok": true,
+  "synthetic": true,
+  "initial_import": {
+    "messages": 8,
+    "events": 3
+  },
+  "initial_cards": {
+    "E1": {
+      "revision": 7,
+      "publication_count": 4,
+      "chain_count": 2
+    },
+    "E2": {
+      "revision": 6,
+      "publication_count": 3,
+      "chain_count": 2
+    },
+    "E3": {
+      "revision": 4,
+      "publication_count": 1,
+      "chain_count": 1
+    }
+  },
+  "late_import": {
+    "messages": 2,
+    "new_events": 0,
+    "published_snapshot_unchanged": true
+  },
+  "correction": {
+    "revision": 13,
+    "publication_count": 3,
+    "chain_count": 2,
+    "draft_and_approval_kept_previous_snapshot": true
+  },
+  "http_checks": {
+    "old_lease": 409,
+    "journalist_raw": 403,
+    "journalist_editor_draft": 403,
+    "withdrawn_card": 410,
+    "withdrawn_previous_revision": 410,
+    "withdrawn_lease": 410
+  },
+  "cache_control_no_store": true,
+  "remaining_cards": [
+    "E2",
+    "E3"
+  ]
+}

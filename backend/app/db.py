@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .config import get_settings
 
 settings = get_settings()
-engine = create_engine(settings.database_url, pool_pre_ping=True, pool_recycle=3600)
+engine = create_engine(settings.database_url, pool_pre_ping=True, pool_recycle=3600, hide_parameters=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
