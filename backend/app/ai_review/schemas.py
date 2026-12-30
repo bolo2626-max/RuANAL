@@ -25,7 +25,7 @@ class ExactQuote(BaseModel):
     @model_validator(mode="after")
     def ordered_span(self):
         if self.end <= self.start:
-            raise ValueError("Quote end must follow start")
+            raise ValueError("Кінець цитати має бути після її початку")
         return self
 
 

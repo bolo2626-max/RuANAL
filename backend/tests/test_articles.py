@@ -99,8 +99,8 @@ def test_generator_receives_only_published_projection_and_preserves_qualificatio
     assert article["source_snapshot"]["unknowns"] == published["unknowns"]
     quote_attributions = [source for claim in published["claims"] for source in claim["attributions"] if "Перевірка цитат" in source["source_name"]]
     assert {source["reporting_role"] for source in quote_attributions} == {"translation", "citation"}
-    assert "переводит чужое сообщение; перевод не означает подтверждения" in text
-    assert "цитирует чужое утверждение для проверки" in text
+    assert "перекладає чуже повідомлення; переклад не підтверджує його зміст" in text
+    assert "цитує чуже твердження для перевірки" in text
     assert len(article["source_snapshot"]["timeline"]) == 5
     claim_ids = {claim["id"] for claim in published["claims"]}
     references = article["document"]["title_basis"] + article["document"]["lead_basis"]

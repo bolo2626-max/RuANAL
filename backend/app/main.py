@@ -217,9 +217,9 @@ def _fetch_items(db: Session, params: dict[str, Any], keyword_mode: str | None =
 def get_items(
     source_name: str | None = None,
     source_type: str | None = None,
-    date_from: str | None = Query(default=None, description="Start date in YYYY-MM-DD format"),
-    date_to: str | None = Query(default=None, description="End date in YYYY-MM-DD format"),
-    keyword: str | None = Query(default=None, description="Keyword or tag for full-text filtering"),
+    date_from: str | None = Query(default=None, description="Початкова дата у форматі YYYY-MM-DD"),
+    date_to: str | None = Query(default=None, description="Кінцева дата у форматі YYYY-MM-DD"),
+    keyword: str | None = Query(default=None, description="Ключове слово або тег для пошуку в тексті"),
     limit: int = Query(default=30, ge=1, le=30),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -254,7 +254,7 @@ def get_item(item_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         WHERE id = :id
     """), {"id": item_id}).fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+        raise HTTPException(status_code=404, detail="Публікацію не знайдено")
     data = _row_dict(row)
     data["media_json"] = _parse_json(data.get("media_json"))
     data["metadata"] = _parse_json(data.get("metadata"))
@@ -269,7 +269,7 @@ def get_similar_items(item_id: int, db: Session = Depends(get_db)) -> list[dict[
         WHERE id = :id
     """), {"id": item_id}).fetchone()
     if current is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+        raise HTTPException(status_code=404, detail="Публікацію не знайдено")
 
     current_data = _row_dict(current)
     search_text = f"{current_data.get('title') or ''} {current_data.get('text') or ''}".strip()
@@ -396,6 +396,7 @@ def create_app(config=None) -> FastAPI:
     from fastapi.exceptions import RequestValidationError
     from fastapi.responses import JSONResponse
     from pydantic import BaseModel, ConfigDict, Field
+    from starlette.exceptions import HTTPException as StarletteHTTPException
     from .auth import AuthStore, COOKIE_NAME, get_actor, require_editor
     from .workflow.routes import router as workflow_router
     from .workflow.store import WorkflowStore
@@ -430,7 +431,7 @@ def create_app(config=None) -> FastAPI:
                                     or session.scalar(select(Event.id).where(Event.synthetic.is_(False)).limit(1)) is not None)
             if has_working_data:
                 application.state.workflow.close()
-                raise RuntimeError("Учебный режим не может открыть хранилище с рабочими материалами. Используйте отдельную учебную базу.")
+                raise RuntimeError("Навчальний режим не може відкрити сховище з робочими матеріалами. Використайте окрему навчальну базу.")
         application.state.auth = AuthStore(current)
         application.state.casework = CaseworkStore(application.state.workflow)
         application.state.articles = ArticleStore(application.state.workflow, application.state.casework)
@@ -447,7 +448,7 @@ def create_app(config=None) -> FastAPI:
             elif hasattr(workflow, "engine"):
                 workflow.engine.dispose()
 
-    application = FastAPI(title="RuANAL Editorial API", version="0.4.0", lifespan=lifespan,
+    application = FastAPI(title="RuANAL — редакційний API", version="0.4.0", lifespan=lifespan,
                           docs_url="/docs" if current.demo_mode else None,
                           redoc_url=None, openapi_url="/openapi.json" if current.demo_mode else None)
     application.state.settings = current
@@ -463,20 +464,20 @@ def create_app(config=None) -> FastAPI:
                 self_origin = f"{request.url.scheme}://{request.url.netloc}"
                 allowed_origins = set(current.cors_origin_list) | {self_origin}
                 if origin and request.method not in ("GET", "HEAD") and origin not in allowed_origins:
-                    raise HTTPException(403, "Недопустимый источник запроса")
+                    raise HTTPException(403, "Цей запит надійшов із недозволеного сайту")
                 if not public:
                     actor, csrf = request.app.state.auth.session(request.cookies.get(COOKIE_NAME))
                     request.state.actor = actor
                     request.state.csrf_token = csrf
                     journalist_path = path.startswith("/api/journalist/") or path in ("/api/session", "/api/logout")
                     if not journalist_path and actor.role != "editor":
-                        raise HTTPException(403, "Доступно только редактору")
+                        raise HTTPException(403, "Доступно лише редактору")
                     if current.demo_mode and path.startswith(("/api/items", "/api/sources", "/api/tags/", "/api/keywords/", "/media_ru", "/media_ua")):
-                        raise HTTPException(403, "Рабочий сборщик и его медиа недоступны с учебным доступом. Используйте закрытый рабочий режим.")
+                        raise HTTPException(403, "Робочі потоки та їхні медіа недоступні з навчальним доступом. Використайте закритий робочий режим.")
                     if request.method not in ("GET", "HEAD", "OPTIONS"):
                         supplied = request.headers.get("x-csrf-token", "")
                         if not hmac.compare_digest(supplied.encode(), csrf.encode()):
-                            raise HTTPException(403, "Требуется действующий CSRF-токен")
+                            raise HTTPException(403, "Не вдалося перевірити безпеку запиту. Оновіть сторінку й повторіть дію.")
             response = await call_next(request)
         except HTTPException as error:
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
@@ -493,17 +494,62 @@ def create_app(config=None) -> FastAPI:
                                allow_credentials=True, allow_methods=["GET", "POST", "PUT", "OPTIONS"],
                                allow_headers=["Content-Type", "X-CSRF-Token"])
 
+    def validation_message(error):
+        # Keep machine-readable type/location and validation rules unchanged.
+        # Do not echo input or English framework prose into the interface.
+        kind = error["type"]
+        messages = {
+            "missing": "Заповніть це поле.",
+            "extra_forbidden": "Це поле не підтримується.",
+            "string_type": "Укажіть текст.",
+            "string_too_short": "Текст закороткий. Доповніть поле.",
+            "string_too_long": "Текст задовгий. Скоротіть поле.",
+            "string_pattern_mismatch": "Поле містить недопустимі символи.",
+            "int_type": "Укажіть ціле число.",
+            "int_parsing": "Укажіть ціле число.",
+            "int_from_float": "Укажіть ціле число без дробової частини.",
+            "float_type": "Укажіть число.",
+            "float_parsing": "Укажіть число.",
+            "bool_type": "Укажіть логічне значення.",
+            "bool_parsing": "Укажіть логічне значення.",
+            "list_type": "Укажіть список значень.",
+            "dict_type": "Укажіть набір полів зі значеннями.",
+            "model_attributes_type": "Перевірте структуру полів запиту.",
+            "model_type": "Перевірте структуру полів запиту.",
+            "literal_error": "Виберіть одне з дозволених значень.",
+            "enum": "Виберіть одне з дозволених значень.",
+            "too_short": "Додайте потрібні елементи до списку.",
+            "too_long": "Список містить забагато елементів.",
+            "greater_than": "Значення має бути більшим за дозволену нижню межу.",
+            "greater_than_equal": "Значення нижче за дозволену межу.",
+            "less_than": "Значення має бути меншим за дозволену верхню межу.",
+            "less_than_equal": "Значення вище за дозволену межу.",
+            "json_invalid": "Не вдалося прочитати JSON. Перевірте формат запиту.",
+            "finite_number": "Укажіть скінченне число.",
+        }
+        return messages.get(kind, "Перевірте значення цього поля.")
+
     @application.exception_handler(RequestValidationError)
     async def safe_validation_error(request, error):
-        return JSONResponse({"detail": "Некорректные данные запроса", "errors": [
-            {"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()
+        return JSONResponse({"detail": "Перевірте дані запиту", "errors": [
+            {"loc": e["loc"], "msg": validation_message(e), "type": e["type"]} for e in error.errors()
         ]}, status_code=422, headers={"Cache-Control": "no-store"})
+
+    @application.exception_handler(StarletteHTTPException)
+    async def localized_http_error(request, error):
+        standard = {"Not Found": "Сторінку або матеріал не знайдено.",
+                    "Method Not Allowed": "Ця дія не підтримується за вказаною адресою.",
+                    "Unauthorized": "Увійдіть у свій обліковий запис.",
+                    "Forbidden": "Доступ закрито.",
+                    "Bad Request": "Перевірте дані запиту."}
+        detail = standard.get(error.detail, error.detail) if isinstance(error.detail, str) else error.detail
+        return JSONResponse({"detail": detail}, status_code=error.status_code, headers=error.headers)
 
     @application.exception_handler(Exception)
     async def safe_server_error(request, error):
         # The outer server error middleware may run after the access middleware
         # unwinds. Keep its response private and never serialize an exception.
-        return JSONResponse({"detail": "Сервис временно недоступен. Повторите запрос позже."},
+        return JSONResponse({"detail": "Сервіс тимчасово недоступний. Спробуйте пізніше."},
                             status_code=500, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
     class LoginInput(BaseModel):
@@ -553,7 +599,7 @@ def create_app(config=None) -> FastAPI:
     def revoke_access(payload: AccessInput, request: Request):
         actor = require_editor(request)
         if actor.username == payload.username:
-            raise HTTPException(409, "Используйте выход для собственной сессии")
+            raise HTTPException(409, "Щоб завершити власний сеанс, натисніть «Вийти»")
         count = request.app.state.auth.revoke_user(payload.username, actor.username)
         return {"status": "disabled", "revoked_sessions": count}
 

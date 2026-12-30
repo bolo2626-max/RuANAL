@@ -55,9 +55,9 @@ class CollectorIntake:
 
             source_target, destination_target = target(source), target(destination)
         except Exception:
-            raise ValueError("Не удалось безопасно проверить разделение исходной базы и редакторского хранилища.") from None
+            raise ValueError("Не вдалося перевірити, що база джерел і редакторське сховище розділені.") from None
         if source_target is not None and source_target == destination_target:
-            raise ValueError("База коллектора и редакторское хранилище должны быть раздельными; запуск остановлен до создания таблиц.")
+            raise ValueError("База збирача й редакторське сховище мають бути окремими. Запуск зупинено до створення таблиць.")
 
     def __init__(self, settings: Any, workflow: WorkflowStore, casework: CaseworkStore,
                  engine_factory: Callable[[str], Engine] | None = None):
@@ -88,17 +88,17 @@ class CollectorIntake:
 
     def _configuration_problem(self) -> str | None:
         if not bool(self.settings.collector_enabled):
-            return "Получение рабочих потоков выключено. Учебная лента подключается отдельно."
+            return "Отримання робочих потоків вимкнено. Навчальну стрічку можна підключити окремо."
         if self.settings.demo_mode:
-            return "Для рабочих источников нужен закрытый режим с отдельными учётными записями."
+            return "Для робочих джерел потрібен закритий режим з окремими обліковими записами."
         if self._closed:
-            return "Получение рабочих потоков остановлено вместе с сервером."
+            return "Отримання робочих потоків зупинено разом із сервером."
         if not str(self.settings.collector_source_timezone).strip():
-            return "Для времён коллектора нужно явно указать часовой пояс IANA в настройках сервера."
+            return "У налаштуваннях сервера вкажіть часовий пояс IANA для дат збирача."
         try:
             ZoneInfo(str(self.settings.collector_source_timezone).strip())
         except (ValueError, ZoneInfoNotFoundError):
-            return "В настройках коллектора указан неизвестный часовой пояс IANA."
+            return "У налаштуваннях збирача вказано невідомий часовий пояс IANA."
         return None
 
     def status(self) -> dict[str, Any]:
@@ -109,11 +109,11 @@ class CollectorIntake:
         message = problem
         if message is None:
             if self._last_failed:
-                message = "Последний импорт рабочих потоков не завершён. Сохранённые наблюдения доступны; получение можно повторить."
+                message = "Останній імпорт робочих потоків не завершився. Збережені матеріали доступні; отримання можна повторити."
             elif self._live_verified:
-                message = "Последний ограниченный импорт RU и UA выполнен чтением коллектора. Исходная база не изменялась."
+                message = "Останню вибірку RU та UA прочитано з бази збирача. База джерел не змінювалася."
             else:
-                message = "Рабочий импорт включён. Соединение будет проверено при явном получении материалов."
+                message = "Робочий імпорт увімкнено. З’єднання перевіримо, коли ви натиснете «Отримати свіжі матеріали»."
         return {"enabled": bool(self.settings.collector_enabled), "available": problem is None,
                 "live_verified": self._live_verified, "last_import_at": last_import_at, "message": message}
 
@@ -122,7 +122,7 @@ class CollectorIntake:
             self._engine = self._engine_factory(str(self.settings.database_url))
         source, destination = self._engine, self.workflow.engine
         if source is destination:
-            raise WorkflowError(422, "collector_store_overlap", "Коллектор и редакторское хранилище должны использовать отдельные подключения и базы.")
+            raise WorkflowError(422, "collector_store_overlap", "Збирач і редакторське сховище мають використовувати окремі з’єднання та бази.")
         source_url, destination_url = source.url, destination.url
         if source_url.get_backend_name() == destination_url.get_backend_name():
             if source_url.get_backend_name() == "sqlite":
@@ -133,18 +133,18 @@ class CollectorIntake:
             else:
                 overlap = (source_url.host, source_url.port, source_url.database) == (destination_url.host, destination_url.port, destination_url.database)
             if overlap:
-                raise WorkflowError(422, "collector_store_overlap", "Исходная база не может одновременно быть редакторским хранилищем.")
+                raise WorkflowError(422, "collector_store_overlap", "База джерел не може одночасно бути редакторським сховищем.")
         return source
 
     def _window(self, start_at: str | None, end_at: str | None, limit_per_stream: int | None):
         end = datetime.fromisoformat(_source_stamp(end_at).replace("Z", "+00:00")) if end_at else _now()
         start = datetime.fromisoformat(_source_stamp(start_at).replace("Z", "+00:00")) if start_at else end - timedelta(days=int(self.settings.collector_lookback_days))
         if start >= end or end - start > timedelta(days=30):
-            raise WorkflowError(422, "collector_range_invalid", "Интервал публикаций должен быть положительным и не превышать 30 дней.")
+            raise WorkflowError(422, "collector_range_invalid", "Кінцева дата має бути пізнішою за початкову. Виберіть період не довший за 30 днів.")
         configured_limit = int(self.settings.collector_limit_per_stream)
         limit = configured_limit if limit_per_stream is None else limit_per_stream
         if type(limit) is not int or limit < 1 or limit > min(500, configured_limit):
-            raise WorkflowError(422, "collector_limit_invalid", "Лимит чтения превышает ограничение потока в настройках сервера.")
+            raise WorkflowError(422, "collector_limit_invalid", "Кількість матеріалів перевищує ліміт потоку в налаштуваннях сервера.")
         return start, end, limit
 
     @staticmethod
@@ -194,7 +194,7 @@ class CollectorIntake:
             self._check_source_time(params["start_at"], source_timezone)
             self._check_source_time(params["end_at"], source_timezone)
         except ValueError:
-            raise WorkflowError(422, "collector_range_ambiguous", "Граница интервала попадает в неоднозначное местное время коллектора. Выберите более широкий однозначный интервал.") from None
+            raise WorkflowError(422, "collector_range_ambiguous", "Місцевий час на межі періоду має два можливі значення. Виберіть ширший період з однозначними датами.") from None
         streams, messages = {}, []
         with self._guard:
             try:
@@ -223,15 +223,15 @@ class CollectorIntake:
                 raise
             except (ValueError, TypeError, KeyError) as error:
                 self._live_verified, self._last_failed = False, True
-                raise WorkflowError(422, "collector_source_invalid", "Не удалось однозначно преобразовать исходные даты или метаданные. Импорт не выполнен; проверьте формат и часовой пояс коллектора.") from error
+                raise WorkflowError(422, "collector_source_invalid", "Не вдалося однозначно прочитати дати або метадані джерел. Імпорт не виконано. Перевірте формат і часовий пояс збирача.") from error
             except (SQLAlchemyError, OSError) as error:
                 self._live_verified, self._last_failed = False, True
-                raise WorkflowError(503, "collector_read_failed", "Не удалось прочитать рабочие потоки. Проверьте подключение и права только на чтение; сохранённые материалы не изменены.") from error
+                raise WorkflowError(503, "collector_read_failed", "Не вдалося прочитати робочі потоки. Перевірте з’єднання та права на читання. Збережені матеріали не змінено.") from error
             except Exception:
                 # Driver/factory failures may include a URL or credentials in
                 # their repr. Never return them as an unhandled server error.
                 self._live_verified, self._last_failed = False, True
-                raise WorkflowError(503, "collector_read_failed", "Не удалось открыть источник рабочих потоков. Проверьте подключение и права чтения; автоматической подмены учебными данными нет.") from None
+                raise WorkflowError(503, "collector_read_failed", "Не вдалося відкрити робочі потоки. Перевірте з’єднання та права на читання. Навчальні дані не підставлялися.") from None
 
         # All source reads finish before the separate workflow transaction.
         # New observation versions, affected case drafts and the import log
@@ -255,5 +255,5 @@ class CollectorIntake:
         response = self.casework.feed()
         response["import"] = counts
         response["source_status"] = {**response["source_status"], **self.status(), "adapter": "legacy-mysql",
-                                     "message": "Ограниченный импорт RU и UA завершён. Медиа без текста не анализировались; рабочая и учебная выборки остаются раздельными."}
+                                     "message": "Вибірку RU та UA імпортовано. Медіа без тексту не аналізувалися. Робочі й навчальні матеріали зберігаються окремо."}
         return response

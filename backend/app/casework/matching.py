@@ -46,24 +46,24 @@ def propose(anchor: Message, candidate: Message) -> Proposal | None:
     time_conflict = hours is not None and hours > 3
     signals = []
     if shared_media:
-        signals.append("Источники указывают общий идентификатор материала; совпадение файлов не проверено.")
+        signals.append("Джерела вказують той самий ідентифікатор матеріалу. Чи збігаються файли — ще не перевірено.")
     if direct_reference:
-        signals.append("Есть явная ссылка, цитирование или исправление публикации; это не подтверждает её содержание.")
+        signals.append("Є пряме посилання, цитування або виправлення публікації. Її зміст ще потребує перевірки.")
     if shared_media and (location_conflict or time_conflict):
-        signals.append("Заявленные место или время различаются: предложено повторное использование материала, а не тождество эпизода.")
+        signals.append("У джерелах різні місце або час. Можливо, матеріал використали для іншого епізоду.")
         return Proposal("reused_media", tuple(signals))
     if (shared_media or direct_reference) and not (location_conflict or time_conflict):
         if same_location:
-            signals.append("Совпадает заявленное место; геолокация не проверена.")
+            signals.append("У джерелах збігається заявлене місце. Геолокацію ще не перевірено.")
         if not anchor.event_at or not candidate.event_at:
-            signals.append("Время хотя бы одной записи неизвестно; время публикации его не заменяет.")
+            signals.append("Час принаймні одного запису невідомий. Час публікації не встановлює час події.")
         if anchor.event_type != candidate.event_type:
-            signals.append("Типы события в описаниях различаются; различие не исключает кандидатуру.")
+            signals.append("Джерела по-різному описують подію. Цей матеріал усе одно може стосуватися епізоду.")
         return Proposal("about_event", tuple(signals))
     if same_location and hours is not None and hours <= 3:
-        return Proposal("about_event", ("Совпадают заявленное место и близкое время события; связь требует редакционной проверки.",))
+        return Proposal("about_event", ("Збігаються заявлене місце й близький час події. Редактор має перевірити зв’язок.",))
     if _strings(anchor, "narrative_tags") & _strings(candidate, "narrative_tags"):
-        return Proposal("narrative", ("Есть общая тема утверждений; это не означает один эпизод, координацию или намеренную ложь.",))
+        return Proposal("narrative", ("Твердження мають спільну тему. Це не доводить, що йдеться про один епізод, узгоджені дії або навмисну брехню.",))
     return None
 
 

@@ -1,31 +1,31 @@
 import React from 'react';
 
 export const RELATIONS = {
-  unreviewed: 'Требует решения',
-  agrees: 'Сообщения сходятся',
-  contradicts: 'Есть противоречие',
-  updates: 'Позднее уточнение',
-  complements: 'Сведения дополняют друг друга',
-  not_comparable: 'Нельзя сопоставить',
-  missing: 'Недостаточно сведений в одном потоке',
+  unreviewed: 'Потрібне рішення',
+  agrees: 'Повідомлення збігаються',
+  contradicts: 'Є суперечність',
+  updates: 'Пізніше уточнення',
+  complements: 'Відомості доповнюють одна одну',
+  not_comparable: 'Неможливо зіставити',
+  missing: 'В одній зі стрічок недостатньо відомостей',
 };
 export const VERIFICATIONS = {
-  unverified: 'Не проверено редакцией',
-  verified: 'Проверено редакцией',
-  refuted: 'Опровергнуто редакцией',
-  insufficient: 'Данных для проверки недостаточно',
+  unverified: 'Не перевірено редакцією',
+  verified: 'Перевірено редакцією',
+  refuted: 'Спростовано редакцією',
+  insufficient: 'Недостатньо даних для перевірки',
 };
 export const DELIVERY_CLASSES = {
-  PERSONAL_SUMMARY: 'Сводка для личных устройств',
-  MANAGED_REMOTE: 'Только управляемый удалённый просмотр',
-  EDITOR_ONLY: 'Только редакторский контур',
+  PERSONAL_SUMMARY: 'Підсумок для особистих пристроїв',
+  MANAGED_REMOTE: 'Лише керований віддалений перегляд',
+  EDITOR_ONLY: 'Лише для редактора',
 };
 export const CANDIDATE_STATES = {
-  proposed: 'Предложенная связь',
-  pending: 'Предложенная связь',
-  confirmed: 'Связь подтверждена',
-  rejected: 'Другое событие',
-  uncertain: 'Связь не установлена',
+  proposed: 'Запропонований зв’язок',
+  pending: 'Запропонований зв’язок',
+  confirmed: 'Зв’язок підтверджено',
+  rejected: 'Інша подія',
+  uncertain: 'Зв’язок не встановлено',
 };
 
 export function Icon({ name = 'document', size = 20, className = '' }) {
@@ -57,7 +57,7 @@ export function Icon({ name = 'document', size = 20, className = '' }) {
 export function Brand({ compact = false }) {
   return <div className={`brand ${compact ? 'brand-compact' : ''}`}>
     <span className="brand-symbol" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M4 5h8v18H4zM16 5h8v18h-8z" stroke="currentColor" strokeWidth="1.6" /><path d="M8 10h4M16 10h4M8 15h4M16 15h4M12 19h4" stroke="currentColor" strokeWidth="1.6" /></svg></span>
-    <span className="brand-name">RuANAL<span className="brand-subtitle">проверка утверждений</span></span>
+    <span className="brand-name">RuANAL<span className="brand-subtitle">перевірка тверджень</span></span>
   </div>;
 }
 
@@ -71,13 +71,13 @@ export function Badge({ children, tone = 'neutral', icon }) {
   return <span className={`badge badge-${tone}`}>{icon && <Icon name={icon} size={13} />}{children}</span>;
 }
 
-export function SyntheticBadge() { return <Badge tone="synthetic" icon="layers">Синтетические данные</Badge>; }
+export function SyntheticBadge() { return <Badge tone="synthetic" icon="layers">Навчальний приклад</Badge>; }
 
 export function Notice({ children, kind = 'info', onDismiss, className = '' }) {
   return <div className={`notice notice-${kind} ${className}`} role={kind === 'error' ? 'alert' : 'status'}>
     <Icon name={kind === 'error' || kind === 'warning' ? 'warning' : kind === 'success' ? 'check' : 'info'} size={19} />
     <div>{children}</div>
-    {onDismiss && <button type="button" className="icon-button notice-dismiss" onClick={onDismiss} aria-label="Закрыть сообщение"><Icon name="close" size={17} /></button>}
+    {onDismiss && <button type="button" className="icon-button notice-dismiss" onClick={onDismiss} aria-label="Закрити повідомлення"><Icon name="close" size={17} /></button>}
   </div>;
 }
 
@@ -93,47 +93,47 @@ export function EmptyState({ icon = 'compare', title, children, action, compact 
   </div>;
 }
 
-export function LoadingState({ label = 'Загружаем данные…' }) {
+export function LoadingState({ label = 'Завантажуємо дані…' }) {
   return <div className="loading-state" role="status"><span className="spinner" /><span>{label}</span></div>;
 }
 
 export function formatDate(value, { dateOnly = false } = {}) {
-  if (!value) return 'Время не установлено';
+  if (!value) return 'Час не встановлено';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat('ru-RU', dateOnly
+  return new Intl.DateTimeFormat('uk-UA', dateOnly
     ? { day: 'numeric', month: 'long', year: 'numeric' }
     : { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(date);
 }
 
 export function locationLabel(value) {
-  if (!value) return 'Место не установлено';
+  if (!value) return 'Місце не встановлено';
   if (typeof value === 'string') return value;
-  return value.name || value.label || value.city || 'Место не установлено';
+  return value.name || value.label || value.city || 'Місце не встановлено';
 }
 
 export function PublicationBadge({ event }) {
   const state = event.publication_status;
-  if (state === 'published') return <Badge tone="success">Опубликована · v{event.published_version}</Badge>;
-  if (state === 'revoked' || state === 'withdrawn') return <Badge tone="warning">Отозвана</Badge>;
-  if (event.approved_version) return <Badge tone="success">Утверждена · v{event.approved_version}</Badge>;
-  return <Badge>Черновик</Badge>;
+  if (state === 'published') return <Badge tone="success">Опубліковано · v{event.published_version}</Badge>;
+  if (state === 'revoked' || state === 'withdrawn') return <Badge tone="warning">Відкликано</Badge>;
+  if (event.approved_version) return <Badge tone="success">Погоджено · v{event.approved_version}</Badge>;
+  return <Badge>Чернетка</Badge>;
 }
 
 export function SourceAttribution({ entry, chainLabels }) {
   const chainLabel = entry.chain_id && chainLabels?.get(entry.chain_id);
   return <div className="attribution">
-    <strong>{entry.source_name || 'Источник не указан'}</strong>
+    <strong>{entry.source_name || 'Джерело не вказано'}</strong>
     <time dateTime={entry.published_at || undefined}>{formatDate(entry.published_at)}</time>
-    <span className="chain-label"><Icon name="source" size={13} />{chainLabel ? `Цепочка ${chainLabel}` : 'Происхождение не установлено'}</span>
+    <span className="chain-label"><Icon name="source" size={13} />{chainLabel ? `Походження ${chainLabel}` : 'Походження не встановлено'}</span>
   </div>;
 }
 
 export function SourceSide({ entries = [], stream, chainLabels }) {
-  return <section className="comparison-side" aria-label={`${stream === 'ru' ? 'Российский' : 'Украинский'} поток`}>
-    <h4 className="stream-label"><span className="stream-mark" aria-hidden="true">{stream === 'ru' ? 'Р' : 'У'}</span>{stream === 'ru' ? 'Российский поток' : 'Украинский поток'}</h4>
+  return <section className="comparison-side" aria-label={`${stream === 'ru' ? 'Російська' : 'Українська'} стрічка`}>
+    <h4 className="stream-label"><span className="stream-mark" aria-hidden="true">{stream === 'ru' ? 'Р' : 'У'}</span>{stream === 'ru' ? 'Російська стрічка' : 'Українська стрічка'}</h4>
     {entries.length === 0
-      ? <p className="missing-side">В отобранных сообщениях этого потока сведения не найдены.</p>
+      ? <p className="missing-side">У вибраних дописах цієї стрічки відомостей не знайдено.</p>
       : entries.map((entry, index) => <div className="side-entry" key={`${entry.claim_id || entry.chain_id || 'source'}-${index}`}>
         <p className="claim-text">{entry.text}</p><SourceAttribution entry={entry} chainLabels={chainLabels} />
       </div>)}
@@ -151,36 +151,36 @@ export function getChainLabels(items = []) {
 export function ComparisonCard({ card, preview = false }) {
   const items = card.items || [];
   const chainLabels = getChainLabels(items);
-  return <article className="comparison-document" aria-label={preview ? 'Предпросмотр карточки' : 'Утверждённая карточка'}>
+  return <article className="comparison-document" aria-label={preview ? 'Попередній перегляд картки' : 'Погоджена картка'}>
     <header className="document-header">
-      <div className="document-kicker"><span className="eyebrow">Карточка события</span>{preview ? <Badge tone="warning">Предпросмотр черновика</Badge> : <Badge tone="success" icon="check">Утверждено редактором · v{card.revision}</Badge>}</div>
+      <div className="document-kicker"><span className="eyebrow">Картка події</span>{preview ? <Badge tone="warning">Перегляд чернетки</Badge> : <Badge tone="success" icon="check">Погоджено редактором · v{card.revision}</Badge>}</div>
       <h2 className="document-title">{card.title}</h2>
-      <div className="event-metadata"><span><Icon name="location" size={16} />{locationLabel(card.location)}</span><span><Icon name="clock" size={16} />Время события: {formatDate(card.event_at)}</span></div>
-      {card.synthetic && <div className="synthetic-inline"><SyntheticBadge /><span>Учебный пример. Сведения не описывают реальные события.</span></div>}
-      <p className="document-summary">{card.summary || 'Редакционная сводка ещё не заполнена.'}</p>
+      <div className="event-metadata"><span><Icon name="location" size={16} />{locationLabel(card.location)}</span><span><Icon name="clock" size={16} />Час події: {formatDate(card.event_at)}</span></div>
+      {card.synthetic && <div className="synthetic-inline"><SyntheticBadge /><span>Навчальний приклад. Усі дані вигадані.</span></div>}
+      <p className="document-summary">{card.summary || 'Підсумок редакції ще не заповнено.'}</p>
       {!preview && <div className="approval-signature">
-        <span><strong>Утвердил:</strong> {card.approved_by || 'редактор'} · {formatDate(card.approved_at)}</span>
-        <span><strong>Опубликовано:</strong> {formatDate(card.published_at)}</span>
+        <span><strong>Погодив:</strong> {card.approved_by || 'редактор'} · {formatDate(card.approved_at)}</span>
+        <span><strong>Опубліковано:</strong> {formatDate(card.published_at)}</span>
       </div>}
-      <div className="interpretation-note"><Icon name="info" size={17} /><span>Редактор утвердил эту версию для работы. Проверенность каждой детали указана отдельно.</span></div>
+      <div className="interpretation-note"><Icon name="info" size={17} /><span>Редактор погодив цю версію. Перевіреність кожної деталі вказано окремо.</span></div>
     </header>
     {(Number.isFinite(card.publication_count) || Number.isFinite(card.chain_count)) && <dl className="provenance-summary">
-      <div><dt>Публикаций в карточке</dt><dd>{card.publication_count ?? '—'}</dd></div>
-      <div><dt>Цепочек происхождения</dt><dd>{card.chain_count ?? '—'}</dd></div>
-      {card.unknown_chain_count > 0 && <div><dt>Деталей с неустановленным происхождением</dt><dd>{card.unknown_chain_count}</dd></div>}
-      <p>Количество перепечаток не увеличивает число независимых подтверждений.</p>
+      <div><dt>Дописів у картці</dt><dd>{card.publication_count ?? '—'}</dd></div>
+      <div><dt>Ланцюжків походження</dt><dd>{card.chain_count ?? '—'}</dd></div>
+      {card.unknown_chain_count > 0 && <div><dt>Деталей із невідомим походженням</dt><dd>{card.unknown_chain_count}</dd></div>}
+      <p>Кількість перепублікацій не збільшує кількості незалежних підтверджень.</p>
     </dl>}
-    <div className="comparison-section-title"><h3>Сравнение по деталям</h3><span>{items.length} {items.length === 1 ? 'пункт' : items.length > 1 && items.length < 5 ? 'пункта' : 'пунктов'}</span></div>
+    <div className="comparison-section-title"><h3>Порівняння за деталями</h3><span>{items.length} {items.length === 1 ? 'пункт' : items.length > 1 && items.length < 5 ? 'пункти' : 'пунктів'}</span></div>
     <div className="comparison-items">
       {items.map((item, index) => <section key={item.id || index} className="comparison-item" aria-labelledby={`comparison-${item.id || index}`}>
-        <header className="comparison-item-header"><span className="item-number">{String(index + 1).padStart(2, '0')}</span><h3 id={`comparison-${item.id || index}`}>{item.question}</h3><Badge tone={item.relation === 'contradicts' ? 'warning' : item.relation === 'updates' ? 'info' : 'neutral'}>{RELATIONS[item.relation] || 'Редакционная оценка не указана'}</Badge></header>
+        <header className="comparison-item-header"><span className="item-number">{String(index + 1).padStart(2, '0')}</span><h3 id={`comparison-${item.id || index}`}>{item.question}</h3><Badge tone={item.relation === 'contradicts' ? 'warning' : item.relation === 'updates' ? 'info' : 'neutral'}>{RELATIONS[item.relation] || 'Оцінку редакції не вказано'}</Badge></header>
         <div className="comparison-pair"><SourceSide stream="ru" entries={item.ru} chainLabels={chainLabels} /><SourceSide stream="ua" entries={item.ua} chainLabels={chainLabels} /></div>
         <footer className="comparison-verdict">
-          <span className={`verification-label verification-${item.verification}`}><Icon name={item.verification === 'verified' ? 'check' : item.verification === 'refuted' ? 'close' : 'info'} size={16} />{VERIFICATIONS[item.verification] || 'Статус проверки не указан'}</span>
-          {item.evidence_note && <p><strong>Редакционное пояснение.</strong> {item.evidence_note}</p>}
+          <span className={`verification-label verification-${item.verification}`}><Icon name={item.verification === 'verified' ? 'check' : item.verification === 'refuted' ? 'close' : 'info'} size={16} />{VERIFICATIONS[item.verification] || 'Статус перевірки не вказано'}</span>
+          {item.evidence_note && <p><strong>Пояснення редакції.</strong> {item.evidence_note}</p>}
         </footer>
       </section>)}
-      {!items.length && <EmptyState compact title="Пункты сравнения ещё не подготовлены">Редактор добавит их после проверки связи сообщений.</EmptyState>}
+      {!items.length && <EmptyState compact title="Пункти порівняння ще не готові">Редактор додасть їх після перевірки зв’язків між дописами.</EmptyState>}
     </div>
   </article>;
 }

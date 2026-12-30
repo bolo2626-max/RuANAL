@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_view_lease(self):
         if self.renew_seconds + self.check_timeout_seconds >= self.lease_seconds:
-            raise ValueError("Renewal interval plus timeout must be shorter than the viewing lease")
+            raise ValueError("Інтервал оновлення разом із часом очікування має бути коротшим за строк дозволеного перегляду")
         return self
 
     @property

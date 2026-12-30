@@ -56,7 +56,7 @@ class AiReviewStore:
         self._futures: dict[str, Future] = {}
         with self.workflow._transaction() as session:
             for job in session.scalars(select(AnalysisJob).where(AnalysisJob.status.in_(_ACTIVE))).all():
-                self._finish_error(job, "failed", "interrupted", "Подготовка была прервана перезапуском. Запустите новую задачу явно.")
+                self._finish_error(job, "failed", "interrupted", "Підготовка перервалася через перезапуск сервера. Запустіть нову підготовку.")
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ruanal-ai-review")
 
     def close(self) -> None:
@@ -69,7 +69,7 @@ class AiReviewStore:
             for job_id in owned_jobs:
                 job = session.get(AnalysisJob, job_id)
                 if job is not None and job.status in _ACTIVE:
-                    self._finish_error(job, "failed", "interrupted", "Подготовка остановлена вместе с сервером. Запустите новую задачу явно.")
+                    self._finish_error(job, "failed", "interrupted", "Підготовку зупинено разом із сервером. Запустіть нову підготовку.")
         # Provider timeouts bound a running call; no DB transaction is held here.
         self._executor.shutdown(wait=True, cancel_futures=True)
 
@@ -79,7 +79,7 @@ class AiReviewStore:
             "mode": str(source.get("mode", "disabled"))[:64],
             "available": bool(source.get("available", False)) and not self._closed,
             "live_model_connected": bool(source.get("live_model_connected", False)),
-            "label": str(source.get("label", "AI-подготовка"))[:500],
+            "label": str(source.get("label", "Підготовка з ШІ"))[:500],
             "reason": str(source.get("reason", ""))[:1000],
         }
         if source.get("model") is not None:
@@ -97,7 +97,7 @@ class AiReviewStore:
     def _job(session: Session, job_id: str) -> AnalysisJob:
         job = session.get(AnalysisJob, job_id)
         if job is None:
-            raise WorkflowError(404, "analysis_not_found", "Задача подготовки не найдена.")
+            raise WorkflowError(404, "analysis_not_found", "Завдання підготовки не знайдено.")
         return job
 
     @staticmethod
@@ -143,17 +143,17 @@ class AiReviewStore:
 
     def _freshness(self, session: Session, job: AnalysisJob, value: Case) -> tuple[bool, str]:
         if value.working_version != job.base_version:
-            return False, "Разбор изменился после запуска. Подготовьте предложения для текущей версии."
+            return False, "Розбір змінився після запуску. Підготуйте пропозиції для поточної версії."
         if value.synthetic != job.synthetic or value.seed_message_id != job.source_manifest.get("seed_message_id"):
-            return False, "Класс или исходная публикация разбора изменились. Старый результат неприменим."
+            return False, "Тип матеріалів або початкова публікація розбору змінилися. Попередній результат уже не можна застосувати."
         if self._catalog_digest(session, job.synthetic) != job.source_manifest.get("catalog_digest"):
-            return False, "В потоке появились новые наблюдения или изменились версии источников. Повторите анализ."
+            return False, "У потоці з’явилися нові матеріали або нові версії джерел. Повторіть аналіз."
         for message_id, expected in job.source_manifest.get("messages", {}).items():
             message = session.get(Message, message_id)
             if message is None or message.synthetic != job.synthetic or message.fingerprint != expected["fingerprint"]:
-                return False, "Исходное наблюдение больше не совпадает с версией, использованной для анализа."
+                return False, "Матеріал джерела вже не збігається з версією, використаною для аналізу."
             if _digest(self._source_document(session, message)) != expected["content_digest"]:
-                return False, "Содержание или извлечённые утверждения источника изменились. Повторите анализ."
+                return False, "Зміст джерела або виділені з нього твердження змінилися. Повторіть аналіз."
         return True, ""
 
     @staticmethod
@@ -196,7 +196,7 @@ class AiReviewStore:
     def enqueue(self, case_id: str, *, expected_version: int, idempotency_key: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not idempotency_key.strip() or len(idempotency_key) > 128:
-            raise WorkflowError(422, "idempotency_key_required", "Для фоновой подготовки нужен ключ повторяемого запроса.")
+            raise WorkflowError(422, "idempotency_key_required", "Для фонової підготовки потрібен ключ запиту, який захищає від повторного виконання.")
         request_hash = _digest({"case_id": case_id, "expected_version": expected_version})
         capability = self.status()
         with self.workflow._transaction() as session:
@@ -207,33 +207,33 @@ class AiReviewStore:
             ))
             if existing is not None:
                 if existing.request_hash != request_hash:
-                    raise WorkflowError(409, "idempotency_conflict", "Ключ использован для другой версии запроса.")
+                    raise WorkflowError(409, "idempotency_conflict", "Цей ключ використано для іншої версії запиту.")
                 self._refresh_status(session, existing)
                 return {"job": self._document(existing)}
             if expected_version != value.working_version:
-                raise WorkflowError(409, "version_conflict", "Разбор изменился. Обновите его перед запуском анализа.", current_version=value.working_version)
+                raise WorkflowError(409, "version_conflict", "Розбір змінився. Оновіть його перед запуском аналізу.", current_version=value.working_version)
             if not capability["available"] or capability["mode"] == "disabled":
-                raise WorkflowError(503, "ai_unavailable", capability["reason"] or "AI-подготовка не настроена или недоступна.")
+                raise WorkflowError(503, "ai_unavailable", capability["reason"] or "Підготовку з ШІ не налаштовано або вона недоступна.")
             if capability["mode"] == "demo" and (not self.workflow.demo_mode or not value.synthetic):
-                raise WorkflowError(403, "demo_source_restricted", "Демонстрационная подготовка допускает только явно учебные материалы.")
+                raise WorkflowError(403, "demo_source_restricted", "Навчальна підготовка працює лише з матеріалами, позначеними як навчальні.")
             active_jobs = list(session.scalars(select(AnalysisJob).where(AnalysisJob.status.in_(_ACTIVE))).all())
             for active in active_jobs:
                 self._refresh_status(session, active)
             active_jobs = [active for active in active_jobs if active.status in _ACTIVE]
             existing_active = next((active for active in active_jobs if active.case_id == case_id and active.base_version == expected_version), None)
             if existing_active is not None:
-                raise WorkflowError(409, "analysis_in_progress", "Для этой версии разбора уже выполняется подготовка. Откройте текущую задачу.", job_id=existing_active.id)
+                raise WorkflowError(409, "analysis_in_progress", "Для цієї версії розбору підготовка вже триває. Відкрийте поточне завдання.", job_id=existing_active.id)
             if len(active_jobs) >= 4:
-                raise WorkflowError(429, "analysis_queue_full", "Очередь подготовки заполнена. Дождитесь завершения текущих задач.")
+                raise WorkflowError(429, "analysis_queue_full", "Черга підготовки заповнена. Дочекайтеся завершення поточних завдань.")
             corpus = [self._source_document(session, message) for message in
                       session.scalars(select(Message).where(Message.synthetic == value.synthetic).order_by(Message.id)).all()]
             if not corpus or value.seed_message_id not in {item["id"] for item in corpus}:
-                raise WorkflowError(422, "analysis_source_missing", "Исходная публикация не входит в разрешённый корпус.")
+                raise WorkflowError(422, "analysis_source_missing", "Початкова публікація не входить до дозволеної вибірки.")
             metadata = {"mode": capability["mode"], "model": capability.get("model"), "corpus_count": len(corpus),
                         "searched_count": 0, "selected_count": 0, "truncated_message_ids": [], "retrieval_method": "pending"}
             job = AnalysisJob(id=_id("ai_job_"), case_id=case_id, requested_by=actor_name,
                               idempotency_key=idempotency_key, request_hash=request_hash, base_version=expected_version,
-                              synthetic=value.synthetic, status="queued", progress={"stage": "queued", "message": "Ожидает фоновой подготовки."},
+                              synthetic=value.synthetic, status="queued", progress={"stage": "queued", "message": "У черзі на підготовку."},
                               source_manifest=self._manifest(session, value, corpus), corpus_ids=[item["id"] for item in corpus],
                               metadata_json=metadata, created_at=_stamp())
             session.add(job)
@@ -244,7 +244,7 @@ class AiReviewStore:
         # job and its network work never retains a SQLAlchemy session.
         with self._guard:
             if self._closed:
-                self._fail_job(job_id, "interrupted", "Сервер завершает работу. Запустите подготовку после перезапуска.")
+                self._fail_job(job_id, "interrupted", "Сервер завершує роботу. Запустіть підготовку після перезапуску.")
                 return self.get_job(job_id, actor)
             future = self._executor.submit(self._run, job_id)
             self._futures[job_id] = future
@@ -265,12 +265,12 @@ class AiReviewStore:
         if self._closed:
             return
         if isinstance(stage, dict):
-            message = str(stage.get("message", "Подготовка продолжается."))
+            message = str(stage.get("message", "Підготовка триває."))
             stage = stage.get("stage", "analyzing")
         with self.workflow._transaction() as session:
             job = session.get(AnalysisJob, job_id)
             if job is not None and job.status == "running":
-                job.progress = {"stage": str(stage)[:80], "message": str(message or "Подготовка продолжается.")[:1000]}
+                job.progress = {"stage": str(stage)[:80], "message": str(message or "Підготовка триває.")[:1000]}
 
     @staticmethod
     def _quote_valid(quote: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> bool:
@@ -285,47 +285,47 @@ class AiReviewStore:
         try:
             plan = AnalysisPlan.model_validate(raw_plan.model_dump() if hasattr(raw_plan, "model_dump") else raw_plan).model_dump()
         except ValidationError as exc:
-            raise WorkflowError(422, "invalid_analysis_plan", "Модель вернула результат вне согласованной структуры.") from exc
+            raise WorkflowError(422, "invalid_analysis_plan", "Модель повернула результат у неправильному форматі.") from exc
         by_id = {item["id"]: item for item in corpus}
         by_link = {item["message_id"]: item for item in links}
         candidate_ids = set()
         for candidate in plan["candidates"]:
             message_id = candidate["message_id"]
             if message_id not in by_id or message_id in candidate_ids:
-                raise WorkflowError(422, "invalid_analysis_source", "Результат содержит неизвестную или повторную публикацию.")
+                raise WorkflowError(422, "invalid_analysis_source", "Результат містить невідому або повторну публікацію.")
             candidate_ids.add(message_id)
             for quote in candidate["quotes"]:
                 if quote["message_id"] != message_id or not self._quote_valid(quote, by_id):
-                    raise WorkflowError(422, "invalid_analysis_quote", "Фрагмент модели не совпадает с точным текстом исходной публикации.")
+                    raise WorkflowError(422, "invalid_analysis_quote", "Фрагмент від моделі не збігається з точним текстом вихідної публікації.")
         if seed_id not in candidate_ids:
             seed = by_id[seed_id]
             text = seed["raw_text"][: min(240, len(seed["raw_text"]))]
             plan["candidates"].insert(0, {"message_id": seed_id, "kind": by_link.get(seed_id, {}).get("kind", "about_event"),
-                                         "relevance": "high", "reason": "Исходная публикация выбранного разбора; связь и содержание требуют решения редактора.",
-                                         "signals": ["Точка входа не определяет вердикт."],
+                                         "relevance": "high", "reason": "Початкова публікація цього розбору. Редактор має перевірити її зміст і зв’язок з епізодом.",
+                                         "signals": ["Початкова публікація не визначає висновок."],
                                          "quotes": [{"message_id": seed_id, "start": 0, "end": len(text), "text": text}]})
             candidate_ids.add(seed_id)
         for proposal in plan["claims"]:
             for quote in [*proposal["sources"], *proposal["evidence"]]:
                 if not self._quote_valid(quote, by_id):
-                    raise WorkflowError(422, "invalid_analysis_quote", "Цитата тезиса не совпадает с точным фрагментом известного источника.")
+                    raise WorkflowError(422, "invalid_analysis_quote", "Цитата твердження не збігається з точним фрагментом відомого джерела.")
                 if quote["message_id"] not in candidate_ids:
                     previous = by_link.get(quote["message_id"])
                     if previous is None or previous["status"] != "confirmed":
-                        raise WorkflowError(422, "unclassified_analysis_source", "Для использованного источника отсутствует предложение типа связи.")
+                        raise WorkflowError(422, "unclassified_analysis_source", "Для використаного джерела не вказано запропонований тип зв’язку.")
                     plan["candidates"].append({"message_id": quote["message_id"], "kind": previous["kind"], "relevance": "medium",
-                                               "reason": "Материал уже связан с разбором отдельным решением редактора.", "signals": [], "quotes": []})
+                                               "reason": "Редактор уже пов’язав цей матеріал із розбором окремим рішенням.", "signals": [], "quotes": []})
                     candidate_ids.add(quote["message_id"])
             proposal["id"] = _id("ap_")
         if plan["metadata"]["mode"] not in {"unknown", metadata["mode"]}:
-            raise WorkflowError(422, "analysis_mode_changed", "Провайдер подменил режим подготовки. Результат не принят.")
+            raise WorkflowError(422, "analysis_mode_changed", "Сервіс змінив режим підготовки. Результат не прийнято.")
         plan["metadata"]["mode"] = metadata["mode"]
         plan["metadata"]["corpus_count"] = len(corpus)
         if not set(plan["metadata"]["truncated_message_ids"]).issubset(by_id):
-            raise WorkflowError(422, "invalid_analysis_source", "Метаданные охвата содержат неизвестные источники.")
+            raise WorkflowError(422, "invalid_analysis_source", "У відомостях про охоплення вказано невідомі джерела.")
         for field in ("searched_count", "selected_count"):
             if plan["metadata"][field] > len(corpus):
-                raise WorkflowError(422, "invalid_analysis_coverage", "Метаданные охвата не соответствуют известному корпусу.")
+                raise WorkflowError(422, "invalid_analysis_coverage", "Відомості про охоплення не відповідають доступній вибірці.")
         for candidate in plan["candidates"]:
             previous = by_link.get(candidate["message_id"])
             candidate["existing_status"] = previous["status"] if previous else None
@@ -351,8 +351,8 @@ class AiReviewStore:
                 links = [self.casework._link_document(item) for item in self.casework._links(session, value)]
                 metadata = deepcopy(job.metadata_json)
                 job.status, job.started_at = "running", _stamp()
-                job.progress = {"stage": "analyzing", "message": "Готовим учебные предложения по сценарию; рабочая модель не используется."
-                                if metadata["mode"] == "demo" else "Модель готовит предложения. Это ещё не редакционные выводы."}
+                job.progress = {"stage": "analyzing", "message": "Готуємо навчальні пропозиції за сценарієм. Робоча модель не використовується."
+                                if metadata["mode"] == "demo" else "Модель готує пропозиції. Це ще не висновки редакції."}
             raw_plan = self.engine.analyze(seed, corpus, lambda stage, message=None, **extra: self._progress(job_id, stage, message, **extra))
             plan = self._validate_plan(raw_plan, corpus, seed["id"], links, metadata)
             with self.workflow._transaction() as session:
@@ -366,24 +366,38 @@ class AiReviewStore:
                     return
                 job.status, job.result, job.finished_at = "succeeded", plan, _stamp()
                 job.metadata_json = {key: deepcopy(plan["metadata"].get(key)) for key in _METADATA_FIELDS}
-                job.progress = {"stage": "ready", "message": "Предложения готовы. Редактор выбирает материалы и проверенные тезисы."}
+                job.progress = {"stage": "ready", "message": "Пропозиції готові. Виберіть матеріали й твердження, які ви перевірили."}
         except WorkflowError as error:
             self._fail_job(job_id, error.detail["code"], error.detail["message"])
         except Exception:
             # Never persist raw HTTP/provider exception bodies: they can contain
             # source text, request headers, private endpoint URLs or API keys.
-            self._fail_job(job_id, "provider_failed", "Модель не завершила подготовку. Текущий разбор сохранён; можно явно запустить новую задачу.")
+            self._fail_job(job_id, "provider_failed", "Модель не завершила підготовку. Поточний розбір збережено. Можна запустити нову підготовку.")
 
     @staticmethod
     def _normalized_text(text: str) -> str:
         return " ".join(text.casefold().split())
 
-    def _known_chain(self, session: Session, message: Message, proposition: str) -> tuple[str | None, str]:
+    def _known_chain(self, session: Session, message: Message, proposition: str, *,
+                     quote: dict[str, Any] | None = None, classroom: bool = False) -> tuple[str | None, str]:
         # Reuse an existing origin chain only for an unambiguous exact editorial
         # proposition. The model cannot invent a chain or source independence.
         normalized = self._normalized_text(proposition)
         matches = [item for item in session.scalars(select(Claim).where(Claim.message_id == message.id)).all()
                    if not item.attributes.get("derived_origin") and self._normalized_text(item.text) == normalized and item.chain_id]
+        # A reviewed Ukrainian classroom paraphrase is not a new independent
+        # source. Keep its known origin only via an exact original quote and a
+        # fixed, unchanged fixture Claim; arbitrary model text/IDs cannot bind it.
+        if (classroom and quote and message.synthetic
+                and (message.source_metadata or {}).get("fixture") == "fictional-casework-v1"
+                and self._quote_valid(quote, {message.id: {"raw_text": message.raw_text}})):
+            from .demo import known_source_claim
+            binding = known_source_claim(message.id, quote["text"], proposition)
+            original = session.get(Claim, binding[0]) if binding else None
+            if (original is not None and original.message_id == message.id
+                    and original.text == binding[1] and original.chain_id
+                    and not original.attributes.get("derived_origin")):
+                matches.append(original)
         for reference in message.provenance or []:
             if not isinstance(reference, dict) or reference.get("kind") not in {"reprint", "translation", "citation"}:
                 continue
@@ -393,8 +407,8 @@ class AiReviewStore:
                 matches.append(parent)
         chains = {item.chain_id for item in matches}
         if len(chains) == 1:
-            return next(iter(chains)), "Сохранена явно известная цепочка происхождения соответствующего исходного тезиса; независимость не установлена."
-        return None, "Происхождение данного тезиса между публикациями не установлено. Совпадение текста не означает независимость или общую цепочку."
+            return next(iter(chains)), "Збережено відомий ланцюжок походження вихідного твердження. Незалежність джерел не встановлено."
+        return None, "Походження цього твердження між публікаціями не встановлено. Збіг тексту не доводить незалежність або спільний ланцюжок."
 
     def _derived_source(self, session: Session, job: AnalysisJob, quote: dict[str, Any], proposition: str, actor: str) -> Claim:
         message = session.get(Message, quote["message_id"])
@@ -405,9 +419,10 @@ class AiReviewStore:
         existing = session.get(Claim, source_id)
         if existing is not None:
             return existing
-        chain_id, chain_basis = self._known_chain(session, message, proposition)
+        chain_id, chain_basis = self._known_chain(session, message, proposition, quote=quote,
+                                                 classroom=job.metadata_json.get("mode") == "demo")
         source = Claim(
-            id=source_id, message_id=message.id, question="Отдельный тезис, извлечённый из точного фрагмента источника",
+            id=source_id, message_id=message.id, question="Окреме твердження з точного фрагмента джерела",
             text=proposition, chain_id=chain_id, chain_basis=chain_basis,
             attributes={
                 "derived_origin": "ai_review", "source_fingerprint": message.fingerprint,
@@ -451,12 +466,12 @@ class AiReviewStore:
                           claim_edits: list[dict[str, Any]], actor: str) -> dict[str, Any]:
         value = self.casework._case(session, job.case_id)
         if len(selected_message_ids) != len(set(selected_message_ids)) or len(reviewed_claim_ids) != len(set(reviewed_claim_ids)):
-            raise WorkflowError(422, "duplicate_analysis_selection", "Материал или тезис выбран дважды.")
+            raise WorkflowError(422, "duplicate_analysis_selection", "Матеріал або твердження вибрано двічі.")
         if not reviewed_claim_ids:
-            raise WorkflowError(422, "reviewed_claim_required", "Выберите хотя бы один тезис, который редактор проверил и принимает в черновик.")
+            raise WorkflowError(422, "reviewed_claim_required", "Виберіть хоча б одне твердження, яке ви перевірили й приймаєте до чернетки.")
         edited_ids = [edit["id"] for edit in claim_edits]
         if len(edited_ids) != len(set(edited_ids)) or not set(edited_ids).issubset(reviewed_claim_ids):
-            raise WorkflowError(422, "invalid_analysis_edits", "Править можно только уникальные тезисы, которые редактор отметил как проверенные.")
+            raise WorkflowError(422, "invalid_analysis_edits", "Правки можуть стосуватися лише тверджень, позначених як перевірені. Кожне твердження вкажіть один раз.")
         apply_payload = {"expected_version": expected_version, "selected_message_ids": sorted(selected_message_ids),
                          "reviewed_claim_ids": sorted(reviewed_claim_ids)}
         if claim_edits:
@@ -466,34 +481,34 @@ class AiReviewStore:
         apply_hash = _digest(apply_payload)
         if job.status == "applied":
             if job.apply_hash != apply_hash:
-                raise WorkflowError(409, "analysis_already_applied", "Этот результат уже принят с другим набором решений. Подготовьте новый анализ.")
+                raise WorkflowError(409, "analysis_already_applied", "Цей результат уже прийнято з іншими рішеннями. Запустіть нову підготовку.")
             return self.casework._document(session, value)
         if job.status == "stale":
-            raise WorkflowError(409, "analysis_stale", "Источники или рабочая версия изменились. Старый результат неприменим.")
+            raise WorkflowError(409, "analysis_stale", "Джерела або робоча версія змінилися. Попередній результат уже не можна застосувати.")
         if job.status != "succeeded" or not job.result:
-            raise WorkflowError(409, "analysis_not_ready", "Дождитесь успешного завершения подготовки.")
+            raise WorkflowError(409, "analysis_not_ready", "Дочекайтеся успішного завершення підготовки.")
         fresh, reason = self._freshness(session, job, value)
         if not fresh:
             raise WorkflowError(409, "analysis_stale", reason)
         if expected_version != value.working_version or expected_version != job.base_version:
-            raise WorkflowError(409, "version_conflict", "Принимать предложения можно только для исходной рабочей версии задачи.", current_version=value.working_version)
+            raise WorkflowError(409, "version_conflict", "Пропозиції можна прийняти лише до тієї версії розбору, для якої їх підготовлено.", current_version=value.working_version)
         if job.metadata_json.get("mode") == "demo" and (not self.workflow.demo_mode or not value.synthetic):
-            raise WorkflowError(403, "demo_source_restricted", "Учебный результат нельзя применять к рабочим материалам.")
+            raise WorkflowError(403, "demo_source_restricted", "Навчальний результат не можна застосувати до робочих матеріалів.")
 
         plan = job.result
         candidates_by_id = {item["message_id"]: item for item in plan["candidates"]}
         claims_by_id = {item["id"]: item for item in plan["claims"]}
         if not set(reviewed_claim_ids).issubset(claims_by_id):
-            raise WorkflowError(422, "unknown_analysis_claim", "Выбранный тезис не принадлежит этой задаче подготовки.")
+            raise WorkflowError(422, "unknown_analysis_claim", "Вибране твердження не належить до цього завдання підготовки.")
         if not set(selected_message_ids).issubset(candidates_by_id):
-            raise WorkflowError(422, "unknown_analysis_candidate", "Материал не входит в предложения этой задачи.")
+            raise WorkflowError(422, "unknown_analysis_candidate", "Матеріал не входить до пропозицій цього завдання.")
         links = {item.message_id: item for item in self.casework._links(session, value)}
         for message_id in selected_message_ids:
             candidate, previous = candidates_by_id[message_id], links.get(message_id)
             if candidate["kind"] != "about_event":
-                raise WorkflowError(422, "alternative_link_requires_review", "Повторное использование медиа и общий нарратив проверяются отдельным решением, без подтверждения тождества эпизода.")
+                raise WorkflowError(422, "alternative_link_requires_review", "Повторне використання медіа та спільну тему треба перевіряти окремо. Це ще не означає, що йдеться про той самий епізод.")
             if previous is not None and (previous.kind != "about_event" or previous.status in {"rejected", "uncertain"}):
-                raise WorkflowError(409, "editorial_link_preserved", "Пакетное принятие не меняет ранее отклонённую, неопределённую или альтернативную связь.")
+                raise WorkflowError(409, "editorial_link_preserved", "Цією дією не можна змінити раніше відхилений, непевний або інший тип зв’язку.")
         allowed = set(selected_message_ids) | {message_id for message_id, link in links.items() if link.status == "confirmed"}
         chosen = [deepcopy(claims_by_id[identity]) for identity in reviewed_claim_ids]
         edits_by_id = {edit["id"]: edit for edit in claim_edits}
@@ -504,9 +519,9 @@ class AiReviewStore:
         for proposal in chosen:
             for quote in [*proposal["sources"], *proposal["evidence"]]:
                 if quote["message_id"] not in allowed:
-                    raise WorkflowError(422, "analysis_reference_unconfirmed", "Все источники и основания выбранного тезиса должны иметь подтверждённую связь или быть явно выбраны редактором.")
+                    raise WorkflowError(422, "analysis_reference_unconfirmed", "Усі джерела й підстави вибраного твердження мають бути підтверджено пов’язані з розбором або явно вибрані редактором.")
                 if not self._quote_valid(quote, by_id):
-                    raise WorkflowError(409, "analysis_stale", "Точная цитата больше не совпадает с исходным наблюдением.")
+                    raise WorkflowError(409, "analysis_stale", "Точна цитата вже не збігається з вихідним матеріалом.")
 
         protected_claims, protected_evidence, preserve_fields = self._protected_work(session, value)
         draft = deepcopy(value.draft)
@@ -518,7 +533,7 @@ class AiReviewStore:
             signature = _digest({"text": self._normalized_text(proposal["text"]),
                                  "messages": sorted({quote["message_id"] for quote in proposal["sources"]})})
             if proposal["id"] in edits_by_id and signature in signatures:
-                raise WorkflowError(409, "editor_claim_exists", "Этот тезис уже содержит редакционное решение. Измените его в текущем разборе; повторная подготовка не заменяет сохранённые выводы.")
+                raise WorkflowError(409, "editor_claim_exists", "Це твердження вже має редакційний висновок. Змініть його в поточному розборі. Повторна підготовка не замінює збережених висновків.")
         if not preserve_fields:
             if len(chosen) == len(plan["claims"]) and not claim_edits:
                 draft.update({"title": plan["title"], "summary": plan["summary"],
@@ -526,14 +541,14 @@ class AiReviewStore:
             else:
                 # The full model overview may discuss unchecked claims. A
                 # partial acceptance must not smuggle them into other fields.
-                labels = {"unverified": "Не проверено", "supported": "Подтверждено в указанной области",
-                          "refuted": "Опровергнуто в указанной области",
-                          "unsupported": "Подтверждений в проверенных материалах не найдено",
-                          "insufficient": "Данных недостаточно"}
+                labels = {"unverified": "Не перевірено", "supported": "Підтверджено в зазначених межах",
+                          "refuted": "Спростовано в зазначених межах",
+                          "unsupported": "У перевірених матеріалах підтверджень не знайдено",
+                          "insufficient": "Даних недостатньо"}
                 draft.update({
-                    "title": "Проверка выбранных утверждений",
-                    "summary": "\n\n".join(f"Утверждение на проверке: {proposal['text']}\n"
-                                             f"Редакционная оценка: {labels[proposal['suggested_verdict']]}.\n{proposal['explanation']}"
+                    "title": "Перевірка вибраних тверджень",
+                    "summary": "\n\n".join(f"Твердження на перевірці: {proposal['text']}\n"
+                                             f"Редакційна оцінка: {labels[proposal['suggested_verdict']]}.\n{proposal['explanation']}"
                                              for proposal in chosen),
                     "unknowns": "\n".join(dict.fromkeys(proposal["next_step"] for proposal in chosen if proposal["next_step"].strip())),
                     "context_limitations": "\n".join(dict.fromkeys(proposal["limitations"] for proposal in chosen if proposal["limitations"].strip())),
@@ -550,7 +565,7 @@ class AiReviewStore:
                 links[message_id] = previous
             if previous.status != "confirmed":
                 previous.status, previous.decided_by, previous.decided_at = "confirmed", actor, _stamp()
-                previous.reason = ("Редактор принял предложенную связь в AI-подготовке. " + candidate["reason"])[:4000]
+                previous.reason = ("Редактор прийняв зв’язок, запропонований під час підготовки з ШІ. " + candidate["reason"])[:4000]
         session.flush()
 
         applied_claim_ids, derived_source_ids, evidence_origins, skipped_proposals = [], set(), [], []
@@ -569,8 +584,8 @@ class AiReviewStore:
             # A quoted attribution can provide context even if the model has
             # no separate evidentiary assertion. It is not marked supportive.
             references = proposal["evidence"] or [
-                {**quote, "relation": "context", "explanation": "Фрагмент фиксирует заявление источника; сам по себе не доказывает тезис.",
-                 "summary": "Источник рассматривает утверждение: " + proposal["text"]}
+                {**quote, "relation": "context", "explanation": "Фрагмент містить заяву джерела. Сама заява не доводить твердження.",
+                 "summary": "Джерело розглядає твердження: " + proposal["text"]}
                 for quote in proposal["sources"]
             ]
             seen_evidence = set()
@@ -581,9 +596,9 @@ class AiReviewStore:
                 seen_evidence.add(key)
                 message = session.get(Message, quote["message_id"])
                 template = self.casework._proposed_evidence(message)
-                template["locator"] = f"Текст публикации: знаки {quote['start'] + 1}–{quote['end']}."
-                template["summary"] = quote["summary"].strip() or ("Материал для проверки утверждения: " + proposal["text"])
-                template["limitations"] = proposal["limitations"].strip() or "Точное совпадение цитаты не устанавливает истинность её содержания."
+                template["locator"] = f"Текст публікації: символи {quote['start'] + 1}–{quote['end']}."
+                template["summary"] = quote["summary"].strip() or ("Матеріал для перевірки твердження: " + proposal["text"])
+                template["limitations"] = proposal["limitations"].strip() or "Точний збіг цитати не доводить правдивість її змісту."
                 # Exact text anchoring is not an authenticity/geolocation/time
                 # check. All four checks remain unreviewed after batch apply.
                 draft["evidence"].append(template)
@@ -599,10 +614,10 @@ class AiReviewStore:
         try:
             draft = CaseDraft.model_validate(draft).model_dump()
         except ValidationError as exc:
-            raise WorkflowError(422, "analysis_draft_limit", "Выбранный набор превышает ограничения черновика. Выберите меньше тезисов.") from exc
+            raise WorkflowError(422, "analysis_draft_limit", "Вибрані твердження перевищують обсяг чернетки. Виберіть менше тверджень.") from exc
         value.draft, value.title = draft, draft["title"]
         job.status, job.applied_at, job.applied_version, job.apply_hash = "applied", _stamp(), value.working_version, apply_hash
-        job.progress = {"stage": "applied", "message": "Выбранные редактором предложения перенесены в черновик. Утверждение и публикация выполняются отдельно."}
+        job.progress = {"stage": "applied", "message": "Вибрані редактором пропозиції перенесено до чернетки. Затвердження й публікація — окремі дії."}
         self.casework._record(session, value, "analysis_applied", actor,
                               analysis_job_id=job.id, base_version=job.base_version,
                               selected_message_ids=selected_message_ids, reviewed_proposal_ids=reviewed_claim_ids,
@@ -621,7 +636,7 @@ class AiReviewStore:
                 raise ValueError("Invalid edit count")
             normalized_edits = [ClaimEdit.model_validate(edit).model_dump() for edit in claim_edits or []]
         except (ValidationError, ValueError, TypeError) as exc:
-            raise WorkflowError(422, "invalid_analysis_edits", "Ручные правки должны содержать только разрешённые поля выбранных тезисов.") from exc
+            raise WorkflowError(422, "invalid_analysis_edits", "У ручних правках можна змінювати лише дозволені поля вибраних тверджень.") from exc
         stale_error = None
         result = None
         with self.workflow._transaction() as session:

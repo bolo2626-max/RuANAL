@@ -8,14 +8,14 @@ import InvestigationWorkspace from './InvestigationWorkspace.jsx';
 
 const DEFAULT_CONFIG = { demo_mode: false, casework_enabled: false, lease_seconds: 60, renew_seconds: 20, check_timeout_seconds: 5 };
 const GATE_MESSAGES = {
-  background: { title: 'Просмотр приостановлен', text: 'При возвращении проверим доступ заново и загрузим текущую версию.', button: 'Проверить доступ' },
-  offline: { title: 'Нет соединения', text: 'Материалы скрыты. Для продолжения нужно подключение и повторная проверка доступа.', button: 'Повторить проверку', icon: 'offline' },
-  expired: { title: 'Нужно проверить доступ', text: 'Время подтверждённого просмотра истекло. Материалы закрыты до проверки.', button: 'Проверить доступ' },
-  network: { title: 'Доступ не подтверждён', text: 'Сервер не ответил вовремя. Материалы закрыты; попробуйте проверить доступ ещё раз.', button: 'Повторить проверку' },
-  replaced: { title: 'Опубликована новая версия', text: 'Версия материала или его основания изменилась. Проверим доступ и откроем актуальное состояние.', button: 'Открыть актуальную версию', icon: 'refresh' },
-  withdrawn: { title: 'Материал отозван', text: 'Редакция закрыла доступ к разбору или его основанию. Откройте список доступных материалов.', button: 'Вернуться к списку' },
-  forbidden: { title: 'Материал больше недоступен', text: 'Для материала изменились условия доступа. Откройте список доступных материалов.', button: 'Вернуться к списку' },
-  changed: { title: 'Сессия изменилась', text: 'Чтобы продолжить с текущими правами, нужно обновить рабочее пространство.', button: 'Проверить доступ' },
+  background: { title: 'Перегляд призупинено', text: 'Перевіримо доступ і відкриємо актуальну версію.', button: 'Перевірити доступ' },
+  offline: { title: 'Немає з’єднання', text: 'Вміст приховано. Підключіться до мережі й перевірте доступ.', button: 'Спробувати ще раз', icon: 'offline' },
+  expired: { title: 'Потрібно перевірити доступ', text: 'Час перегляду минув. Вміст закрито до перевірки доступу.', button: 'Перевірити доступ' },
+  network: { title: 'Доступ не підтверджено', text: 'Сервер не відповів вчасно. Перевірте доступ ще раз.', button: 'Спробувати ще раз' },
+  replaced: { title: 'Опубліковано нову версію', text: 'Стаття або її підстави змінилися. Відкриємо актуальну версію після перевірки доступу.', button: 'Відкрити актуальну версію', icon: 'refresh' },
+  withdrawn: { title: 'Статтю відкликано', text: 'Редакція закрила доступ до перевірки або її підстав. Поверніться до списку доступних статей.', button: 'До списку' },
+  forbidden: { title: 'Стаття більше недоступна', text: 'Умови доступу змінилися. Поверніться до списку доступних статей.', button: 'До списку' },
+  changed: { title: 'Сесію змінено', text: 'Оновіть сторінку, щоб продовжити з поточними правами.', button: 'Перевірити доступ' },
 };
 
 function normaliseConfig(value) {
@@ -32,7 +32,7 @@ function normaliseConfig(value) {
 
 function validSession(data) {
   if (!data?.user?.username || !['editor', 'journalist'].includes(data.user.role) || !data.csrf_token) {
-    throw new ApiError('Сервер не подтвердил права для редакционного пространства.', 403);
+    throw new ApiError('Сервер не підтвердив права редактора.', 403);
   }
   return data;
 }
@@ -49,23 +49,23 @@ function Login({ demoMode, error, onLogin, logoutPending, logoutInFlight, onRetr
   return <main className="login-page">
     <section className="login-story">
       <Brand />
-      <div className="login-story-body"><span className="eyebrow">Редакционное рабочее пространство</span><h1>От сообщения —<br /><em>к проверенному тексту.</em></h1><p>Начните разбор из публикации RU или UA. Проверьте конкретные утверждения и их основания, затем подготовьте журналистский материал.</p></div>
-      <ol className="login-steps"><li><span>01</span><div><strong>Найти эпизод</strong><p>Связать материалы из обоих потоков</p></div></li><li><span>02</span><div><strong>Проверить утверждения</strong><p>Указать доказательства и ограничения</p></div></li><li><span>03</span><div><strong>Подготовить материал</strong><p>Написать и проверить журналистский текст</p></div></li></ol>
-      <div className="login-story-footer"><Icon name="lock" size={16} /><span>Исходные материалы остаются в редакторском контуре.</span></div>
+      <div className="login-story-body"><span className="eyebrow">Робочий простір редакції</span><h1>Від допису —<br /><em>до перевіреної статті.</em></h1><p>Оберіть допис RU або UA, перевірте твердження та підготуйте статтю.</p></div>
+      <ol className="login-steps"><li><span>01</span><div><strong>Обрати допис</strong><p>Знайти пов’язані повідомлення</p></div></li><li><span>02</span><div><strong>Перевірити твердження</strong><p>Зіставити з доказами й визначити межі висновку</p></div></li><li><span>03</span><div><strong>Створити статтю</strong><p>Написати текст і передати редактору</p></div></li></ol>
+      <div className="login-story-footer"><Icon name="lock" size={16} /><span>Оригінали доступні лише редакції.</span></div>
     </section>
     <section className="login-form-area">
       <div className="login-card">
-        <Badge icon="lock">Закрытый доступ</Badge>
-        <h2>Вход в RuANAL</h2><p className="login-lead">Используйте вашу редакционную учётную запись.</p>
-        {error && <Notice kind="error">{error.message || error}{logoutPending && <Button onClick={onRetryLogout} className="notice-action">Повторить выход</Button>}</Notice>}
-        {logoutInFlight && <Notice>Завершаем сессию на сервере. Новый вход станет доступен после ответа.</Notice>}
+        <Badge icon="lock">Вхід для редакції</Badge>
+        <h2>Увійти до RuANAL</h2><p className="login-lead">Використайте свій обліковий запис редакції.</p>
+        {error && <Notice kind="error">{error.message || error}{logoutPending && <Button onClick={onRetryLogout} className="notice-action">Повторити вихід</Button>}</Notice>}
+        {logoutInFlight && <Notice>Завершуємо сесію. Дочекайтеся відповіді сервера.</Notice>}
         <form onSubmit={submit} className="login-form">
-          <label className="field-label" htmlFor="username">Имя пользователя<input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck="false" value={username} onChange={(event) => setUsername(event.target.value)} disabled={logoutInFlight} required placeholder="Ваша учётная запись" /></label>
-          <label className="field-label" htmlFor="password">Пароль<input id="password" name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={logoutInFlight} required placeholder="Введите пароль" /></label>
-          <Button type="submit" variant="primary" icon="arrow" className="login-submit" disabled={logoutInFlight}>Войти</Button>
+          <label className="field-label" htmlFor="username">Ім’я користувача<input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck="false" value={username} onChange={(event) => setUsername(event.target.value)} disabled={logoutInFlight} required placeholder="Ваш обліковий запис" /></label>
+          <label className="field-label" htmlFor="password">Пароль<input id="password" name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={logoutInFlight} required placeholder="Введіть пароль" /></label>
+          <Button type="submit" variant="primary" icon="arrow" className="login-submit" disabled={logoutInFlight}>Увійти</Button>
         </form>
-        {demoMode && <div className="demo-login"><SyntheticBadge /><h3>Посмотреть учебный разбор</h3><p>Демонстрационные учётные записи доступны только в этом явно включённом режиме.</p><div className="demo-login-buttons"><Button disabled={logoutInFlight} onClick={() => onLogin({ username: 'editor', password: 'editor-demo' })}>Войти редактором</Button><Button disabled={logoutInFlight} onClick={() => onLogin({ username: 'journalist', password: 'journalist-demo' })}>Войти журналистом</Button></div><details><summary>Данные для ручного входа</summary><p><strong>Редактор:</strong> editor / editor-demo<br /><strong>Журналист:</strong> journalist / journalist-demo</p></details></div>}
-        <p className="login-footer"><Icon name="info" size={16} />При уходе со страницы или потере сети просмотр закрывается до повторной проверки.</p>
+        {demoMode && <div className="demo-login"><SyntheticBadge /><h3>Переглянути навчальний приклад</h3><p>Навчальні облікові записи доступні лише в цьому режимі.</p><div className="demo-login-buttons"><Button disabled={logoutInFlight} onClick={() => onLogin({ username: 'editor', password: 'editor-demo' })}>Увійти як редактор</Button><Button disabled={logoutInFlight} onClick={() => onLogin({ username: 'journalist', password: 'journalist-demo' })}>Увійти як журналіст</Button></div><details><summary>Дані для входу вручну</summary><p><strong>Редактор:</strong> editor / editor-demo<br /><strong>Журналіст:</strong> journalist / journalist-demo</p></details></div>}
+        <p className="login-footer"><Icon name="info" size={16} />Після виходу зі сторінки чи втрати мережі доступ перевіряється знову.</p>
       </div>
     </section>
   </main>;
@@ -74,9 +74,9 @@ function Login({ demoMode, error, onLogin, logoutPending, logoutInFlight, onRetr
 function Gate({ phase, reason, onResume }) {
   const message = GATE_MESSAGES[reason] || GATE_MESSAGES.background;
   return <div className="gate-page"><header><Brand /></header><main className="gate-card">
-    {phase === 'checking' ? <><span className="gate-symbol"><Icon name="lock" size={30} /></span><h1>Проверяем доступ</h1><p>Откроем рабочее пространство после ответа сервера.</p><LoadingState label="Проверка сессии…" /></>
+    {phase === 'checking' ? <><span className="gate-symbol"><Icon name="lock" size={30} /></span><h1>Перевіряємо доступ</h1><p>Відкриємо сторінку після відповіді сервера.</p><LoadingState label="Перевіряємо сесію…" /></>
       : <><span className="gate-symbol"><Icon name={message.icon || 'lock'} size={30} /></span><h1>{message.title}</h1><p>{message.text}</p><Button variant="primary" onClick={onResume} icon="refresh">{message.button}</Button></>}
-    <small>Исходные материалы и сводки не сохраняются приложением для офлайн-просмотра.</small>
+    <small>Застосунок не зберігає матеріали для перегляду без мережі.</small>
   </main></div>;
 }
 
@@ -120,7 +120,7 @@ export default function App() {
     if (reason === 'withdrawn' || reason === 'forbidden' || reason === 'changed') resumeTarget.current = null;
     autoResume.current = reason === 'background' || reason === 'offline';
     const next = reason === 'unauthorized'
-      ? { phase: 'login', session: null, reason: null, error: new ApiError('Сессия завершилась. Войдите снова.', 401) }
+      ? { phase: 'login', session: null, reason: null, error: new ApiError('Сесію завершено. Увійдіть знову.', 401) }
       : { phase: 'locked', session: null, reason, error: null };
     if (synchronous) flushSync(() => setPhase(next));
     else setPhase(next);
@@ -213,7 +213,7 @@ export default function App() {
       if (epoch !== generation.current) return;
       if (error.status === 401) { pendingLogoutToken.current = null; setLogoutPending(false); return; }
       setLogoutPending(true);
-      setPhase({ phase: 'login', session: null, reason: null, error: new ApiError('Материалы закрыты, но сервер не подтвердил выход. Повторите выход, когда соединение восстановится.', error.status) });
+      setPhase({ phase: 'login', session: null, reason: null, error: new ApiError('Вміст приховано, але сервер не підтвердив вихід. Повторіть вихід після відновлення з’єднання.', error.status) });
     } finally {
       logoutInFlightRef.current = false;
       setLogoutInFlight(false);
@@ -314,14 +314,14 @@ export default function App() {
   const session = access.session;
   const isEditor = session.user.role === 'editor';
   return <div className="application" data-protected="true">
-    <a className="skip-link" href="#workspace-main">Перейти к содержимому</a>
-    <header className="app-header"><Brand /><div className="header-context"><span className="header-divider" /><span>{isEditor ? 'Редакторское пространство' : 'Журналистское пространство'}</span></div><div className="header-account">{(config.demo_mode || session.demo_mode) && <SyntheticBadge />}<div className="account-label"><span className="avatar" aria-hidden="true">{isEditor ? 'Р' : 'Ж'}</span><span><strong>{isEditor ? 'Редактор' : 'Журналист'}</strong><small>{session.user.username}</small></span></div><Button icon="logout" onClick={logout} className="logout-button">Выйти</Button></div></header>
+    <a className="skip-link" href="#workspace-main">Перейти до вмісту</a>
+    <header className="app-header"><Brand /><div className="header-context"><span className="header-divider" /><span>{isEditor ? 'Простір редактора' : 'Простір журналіста'}</span></div><div className="header-account">{(config.demo_mode || session.demo_mode) && <SyntheticBadge />}<div className="account-label"><span className="avatar" aria-hidden="true">{isEditor ? 'Р' : 'Ж'}</span><span><strong>{isEditor ? 'Редактор' : 'Журналіст'}</strong><small>{session.user.username}</small></span></div><Button icon="logout" onClick={logout} className="logout-button">Вийти</Button></div></header>
     {config.casework_enabled && !legacy ? <InvestigationWorkspace api={api} config={config} role={session.user.role} initialTarget={resumeTarget.current?.role === session.user.role ? resumeTarget.current.workbench : null} onNavigate={(workbench) => { resumeTarget.current = { role: session.user.role, workbench }; }} onAccessProblem={onAccessProblem} onLegacy={() => { resumeTarget.current = null; setLegacy(true); }} onDirtyChange={setWorkspaceDirty} /> : <>
-      {config.casework_enabled && <nav className="workbench-navigation" aria-label="Возврат к разборам"><button type="button" disabled={workspaceDirty} onClick={() => { resumeTarget.current = null; setLegacy(false); }}><Icon name="back" size={17} />К разборам и журналистским материалам</button><span className="small muted">Технический набор прежнего этапа</span></nav>}
+      {config.casework_enabled && <nav className="workbench-navigation" aria-label="Повернення до перевірок"><button type="button" disabled={workspaceDirty} onClick={() => { resumeTarget.current = null; setLegacy(false); }}><Icon name="back" size={17} />До перевірок і статей</button><span className="small muted">Попередній навчальний сценарій</span></nav>}
       {isEditor
         ? <EditorWorkspace api={api} demoMode={config.demo_mode} initialId={resumeTarget.current?.role === 'editor' ? resumeTarget.current.id : null} onNavigate={(id) => { resumeTarget.current = { role: 'editor', id }; }} onDirtyChange={setWorkspaceDirty} />
         : <JournalistWorkspace api={api} config={config} initialId={resumeTarget.current?.role === 'journalist' ? resumeTarget.current.id : null} onNavigate={(id) => { resumeTarget.current = { role: 'journalist', id }; }} onAccessProblem={onAccessProblem} />}
     </>}
-    <footer className="app-footer"><span>RuANAL · Разборы и журналистские материалы</span><span><Icon name="lock" size={13} />Доступ проверяется во время работы</span></footer>
+    <footer className="app-footer"><span>RuANAL · Перевірки та статті</span><span><Icon name="lock" size={13} />Доступ перевіряється під час роботи</span></footer>
   </div>;
 }

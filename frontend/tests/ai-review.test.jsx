@@ -39,7 +39,7 @@ function mockServer() {
     if (path === '/api/editor/casework/collector/status') return response(server.collector);
     if (path === '/api/editor/casework/collector/import') {
       if (server.collectorFails) return response({ detail: { message: 'Источники не ответили. Повторите получение позже.' } }, 503);
-      server.collector = { ...server.collector, live_verified: true, last_import_at: '2026-12-07T10:00:00Z', message: 'Рабочий импорт проверен.' };
+      server.collector = { ...server.collector, live_verified: true, last_import_at: '2026-12-07T10:00:00Z', message: 'Отримання дописів перевірено.' };
       if (!server.messages.some((message) => message.id === 'real_1')) server.messages = [...server.messages, { id: 'real_1', stream: 'ru', source_name: 'Рабочий источник', published_at: '2026-12-07T09:00:00Z', raw_text: 'LIVE_IMPORTED_MESSAGE', claims: [], synthetic: false }];
       return response({ items: server.messages, synthetic: false, source_status: { message: 'Импорт из RuANAL.' }, import: { stage: 'collector', inserted_messages: 1, duplicate_messages: 0, streams: { ru: { read: 3, imported: 1, truncated: false, skipped_without_text: 2 }, ua: { read: 1, imported: 0, truncated: false, skipped_without_text: 1 } }, read_only_source: true } });
     }
@@ -106,49 +106,72 @@ afterEach(async () => {
 });
 
 describe('assisted editorial review', () => {
+  it('uses Ukrainian editorial controls while preserving exact RU and UA source fragments', async () => {
+    const ua = 'Джерело цитує: «Человек работал на ЗСУ». Підтверджень немає.';
+    const ru = 'Человек работал на ЗСУ. Проверка не завершена.';
+    server.messages[0].raw_text = ua;
+    server.messages[1].raw_text = ru;
+    server.case = caseFixture(server.messages);
+    server.plan = planFixture(server.messages);
+    server.plan.claims[0].text = 'Людина працювала на ЗСУ.';
+    const original = structuredClone(server.plan);
+
+    await begin(); await finishPreparation();
+    const claim = host.querySelector('.analysis-claim');
+    expect(claim.querySelector('h3').textContent).toBe('Людина працювала на ЗСУ.');
+    expect([...claim.querySelectorAll('.analysis-source-versions blockquote')].map((node) => node.textContent)).toEqual([ua, ru]);
+    expect(claim.textContent).toContain('Цитує для перевірки');
+    expect(claim.textContent).toContain('Я перевірив цей висновок і його підстави');
+    expect(button('Виправити висновок')).toBeTruthy();
+    expect(button('Зберегти перевірене').disabled).toBe(true);
+    expect(host.textContent).toContain('Навчальний приклад — усі дані вигадані. Справжній ШІ не підключений.');
+    expect(server.plan).toEqual(original);
+    expect(server.requests.some((request) => /\/(apply|approve|publish)$/.test(request.path))).toBe(false);
+  });
+
   it('starts from UA, labels demo honestly and applies only explicit material and claim choices', async () => {
     await begin();
-    expect(host.textContent).toContain('Готовим учебный разбор');
-    expect(host.textContent).toContain('Языковая модель не подключена');
+    expect(host.textContent).toContain('Готуємо навчальний приклад');
+    expect(host.textContent).toContain('Справжній ШІ не підключений');
     await finishPreparation();
     expect(host.querySelectorAll('.analysis-candidate')).toHaveLength(2);
     expect(claimCheckbox().disabled).toBe(true);
-    expect(button('Применить проверенный разбор').disabled).toBe(true);
+    expect(button('Зберегти перевірене').disabled).toBe(true);
     const claim = host.querySelector('.analysis-claim');
     expect(claim.textContent).toContain('Учебный RU'); expect(claim.textContent).toContain('Учебный UA');
-    expect(claim.textContent).toContain('Цитирует для проверки'); expect(claim.textContent).toContain(SOURCE_TEXT);
+    expect(claim.textContent).toContain('Цитує для перевірки'); expect(claim.textContent).toContain(SOURCE_TEXT);
     expect(claim.querySelector('[role="tab"]')).toBeNull();
     expect(claim.textContent).toContain('Это не опровержение');
-    await click(button('Выбрать материалы эпизода')); await click(claimCheckbox());
-    await click(button('Применить проверенный разбор'));
+    await click(button('Вибрати дописи цієї події')); await click(claimCheckbox());
+    await click(button('Зберегти перевірене'));
     expect(server.applied).toBe(1);
     const apply = server.requests.find((request) => request.path.endsWith('/apply'));
     expect(apply.body).toEqual({ expected_version: 1, selected_message_ids: ['m_ua', 'm_ru'], reviewed_claim_ids: ['ap_claim'] });
     expect(server.requests.some((request) => /\/(approve|publish)$/.test(request.path))).toBe(false);
     expect(host.querySelector('.analysis-proposal')).toBeNull();
     expect(host.querySelector('.case-readable-claim')).not.toBeNull();
-    expect(button('Утвердить версию разбора').disabled).toBe(false);
+    expect(button('Погодити перевірку').disabled).toBe(false);
     expect(host.querySelector('details.case-advanced').open).toBe(false);
   });
 
   it('clears the reviewed marker when its selected source is removed', async () => {
     await begin(); await finishPreparation();
-    await click(button('Выбрать материалы эпизода')); await click(claimCheckbox());
-    expect(button('Применить проверенный разбор').disabled).toBe(false);
+    await click(button('Вибрати дописи цієї події')); await click(claimCheckbox());
+    expect(button('Зберегти перевірене').disabled).toBe(false);
     await click(host.querySelectorAll('.analysis-candidate input')[1]);
     expect(claimCheckbox().checked).toBe(false); expect(claimCheckbox().disabled).toBe(true);
-    expect(button('Применить проверенный разбор').disabled).toBe(true);
+    expect(button('Зберегти перевірене').disabled).toBe(true);
   });
 
   it('starts from RU with the live label and never substitutes demo after a model failure', async () => {
     server.status = { mode: 'openai_compatible', available: true, live_model_connected: false, label: 'ИИ настроен' };
-    await mount(); expect(host.textContent).toContain('Подключение настроено; первый запрос ещё не проверен');
+    await mount(); expect(host.textContent).toContain('Підключення налаштовано. Перший запит ще не перевірено');
     await click(host.querySelectorAll('.material-entry')[1].querySelector('.material-entry-footer .button-primary')); expect(server.case.origin_stream).toBe('ru');
     await finishPreparation('failed');
     expect(host.textContent).toContain('Модель не ответила');
-    expect(host.textContent).not.toContain('Учебная подготовка по сценарию');
+    expect(host.textContent).not.toContain('Навчальний приклад — усі дані вигадані');
     const first = server.requests.find((request) => request.path.endsWith('/analysis') && request.method === 'POST');
-    await click(button('Повторить подготовку'));
+    await click(button('Спробувати ще раз'));
     const runs = server.requests.filter((request) => request.path.endsWith('/analysis') && request.method === 'POST');
     expect(runs).toHaveLength(2); expect(runs[1].body.idempotency_key).not.toBe(first.body.idempotency_key);
     expect(server.requests.some((request) => request.path.includes('/demo/'))).toBe(false);
@@ -156,7 +179,7 @@ describe('assisted editorial review', () => {
 
   it('offers the manual path when no model is configured without starting a fake job', async () => {
     server.status = { mode: 'disabled', available: false, live_model_connected: false, label: 'Помощник не подключён', reason: 'Нет конфигурации.' };
-    await mount(); expect(host.textContent).toContain('Модель подключает администратор'.toLowerCase());
+    await mount(); expect(host.textContent).toContain('ШІ ще не підключено. Можна працювати вручну.');
     await click(host.querySelector('.material-entry-footer .button-primary'));
     expect(host.querySelector('.case-review-readable')).not.toBeNull();
     expect(server.requests.some((request) => request.path.endsWith('/analysis') && request.method === 'POST')).toBe(false);
@@ -171,38 +194,38 @@ describe('assisted editorial review', () => {
     expect(host.querySelector('[data-protected]')).toBeNull(); expect(pending.signal.aborted).toBe(true);
     await act(async () => { server.pendingJob.resolve(response({ job: { ...server.job, status: 'succeeded', result: server.plan } })); }); await settle();
     expect(host.querySelector('[data-protected]')).toBeNull(); expect(host.textContent).not.toContain(SOURCE_TEXT);
-    expect(host.querySelector('h1')?.textContent).toBe('Нет соединения');
+    expect(host.querySelector('h1')?.textContent).toBe('Немає з’єднання');
   });
 
   it('restarts stale preparation from the newly fetched case version without applying old choices', async () => {
     await begin(); await finishPreparation();
-    await click(button('Выбрать материалы эпизода')); await click(claimCheckbox());
-    server.failNextApply = true; await click(button('Применить проверенный разбор'));
+    await click(button('Вибрати дописи цієї події')); await click(claimCheckbox());
+    server.failNextApply = true; await click(button('Зберегти перевірене'));
     expect(server.applied).toBe(0); expect(host.querySelector('.analysis-proposal')).toBeNull();
-    await click(button('Повторить подготовку'));
+    await click(button('Спробувати ще раз'));
     const runs = server.requests.filter((request) => request.path.endsWith('/analysis') && request.method === 'POST');
     expect(runs).toHaveLength(2); expect(runs[1].body.expected_version).toBe(2);
     expect(runs[1].body.idempotency_key).not.toBe(runs[0].body.idempotency_key);
     await finishPreparation();
-    expect(claimCheckbox().checked).toBe(false); expect(button('Применить проверенный разбор').disabled).toBe(true);
+    expect(claimCheckbox().checked).toBe(false); expect(button('Зберегти перевірене').disabled).toBe(true);
   });
 
   it('imports working messages only on request and keeps the historic demo dataset separate', async () => {
     server.demoMode = false; server.feedStatus = 'Рабочий адаптер не подключён';
-    server.collector = { enabled: true, available: true, live_verified: false, last_import_at: null, message: 'Настройка готова, рабочий импорт ещё не проверен.' };
+    server.collector = { enabled: true, available: true, live_verified: false, last_import_at: null, message: 'Підключення налаштовано. Отримання дописів ще не перевірено.' };
     await mount();
-    expect(host.textContent).toContain('рабочий импорт ещё не проверен');
+    expect(host.textContent).toContain('Отримання дописів ще не перевірено');
     expect(host.textContent).not.toContain('Рабочий адаптер не подключён');
     expect(host.querySelectorAll('.material-entry')).toHaveLength(0);
     expect(server.requests.some((request) => request.path.endsWith('/collector/import'))).toBe(false);
-    await click(button('Получить свежие материалы'));
+    await click(button('Отримати свіжі дописи'));
     const request = server.requests.find((item) => item.path.endsWith('/collector/import'));
     expect(request.method).toBe('POST'); expect(request.body).toEqual({});
     expect(host.querySelectorAll('.material-entry')).toHaveLength(1);
     expect(host.querySelector('.material-list').textContent).toContain('LIVE_IMPORTED_MESSAGE');
     expect(host.querySelector('.material-list').textContent).not.toContain(SOURCE_TEXT);
-    expect(host.textContent).toContain('Рабочий импорт проверен');
-    expect(host.textContent).toContain('Пропущено публикаций без текста: 3');
+    expect(host.textContent).toContain('Отримання дописів перевірено');
+    expect(host.textContent).toContain('Пропущено дописів без тексту: 3');
     const selector = host.querySelector('.feed-dataset-choice select');
     await act(async () => { selector.value = 'demo'; selector.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(host.querySelectorAll('.material-entry')).toHaveLength(3);
@@ -214,10 +237,10 @@ describe('assisted editorial review', () => {
     server.demoMode = false; server.collectorFails = true;
     server.collector = { enabled: true, available: true, live_verified: false, last_import_at: null, message: 'Рабочий импорт ещё не проверен.' };
     server.messages = [{ id: 'old_real', stream: 'ua', source_name: 'Ранее полученный источник', published_at: '2026-12-07T09:00:00Z', raw_text: 'PREVIOUS_SERVER_MESSAGE', claims: [], synthetic: false }];
-    await mount(); await click(button('Получить свежие материалы'));
+    await mount(); await click(button('Отримати свіжі дописи'));
     expect(host.textContent).toContain('Источники не ответили');
     expect(host.querySelector('.material-list').textContent).toContain('PREVIOUS_SERVER_MESSAGE');
-    expect(host.textContent).not.toContain('Добавлено материалов');
+    expect(host.textContent).not.toContain('Додано дописів');
     expect(server.requests.some((request) => request.path.includes('/demo/import'))).toBe(false);
   });
 
@@ -225,8 +248,8 @@ describe('assisted editorial review', () => {
   it('opens the already running job on analysis_in_progress instead of calling it stale', async () => {
     server.enqueueInProgress = true;
     await begin();
-    expect(host.textContent).toContain('Готовим учебный разбор');
-    expect(host.textContent).not.toContain('Материалы или разбор изменились');
+    expect(host.textContent).toContain('Готуємо навчальний приклад');
+    expect(host.textContent).not.toContain('Дописи або перевірка змінилися');
     expect(server.requests.some((request) => request.path === '/api/editor/analysis-jobs/aj_1')).toBe(true);
     expect(server.requests.filter((request) => request.path.endsWith('/analysis') && request.method === 'POST')).toHaveLength(1);
     await finishPreparation();
@@ -236,12 +259,12 @@ describe('assisted editorial review', () => {
   it('clears an uncertain enqueue key once a read discovers the task, then creates a fresh rerun', async () => {
     server.loseEnqueueResponse = true;
     await begin();
-    expect(host.textContent).toContain('Не удалось связаться с сервером');
-    await click(button('Проверить состояние подготовки'));
+    expect(host.textContent).toContain('Не вдалося зв’язатися із сервером');
+    await click(button('Перевірити стан підготовки'));
     await finishPreparation();
-    await click(button('Выбрать материалы эпизода')); await click(claimCheckbox());
-    await click(button('Применить проверенный разбор'));
-    await click(button('Подготовить новые предложения'));
+    await click(button('Вибрати дописи цієї події')); await click(claimCheckbox());
+    await click(button('Зберегти перевірене'));
+    await click(button('Підготувати нові пропозиції'));
     const runs = server.requests.filter((request) => request.path.endsWith('/analysis') && request.method === 'POST');
     expect(runs).toHaveLength(2); expect(runs[1].body.expected_version).toBe(2);
     expect(runs[1].body.idempotency_key).not.toBe(runs[0].body.idempotency_key);
@@ -251,21 +274,21 @@ describe('assisted editorial review', () => {
     server.plan.claims.push({ ...structuredClone(server.plan.claims[0]), id: 'ap_unselected', text: 'Другой отдельный тезис.' });
     const original = structuredClone(server.plan);
     await begin(); await finishPreparation();
-    await click(button('Выбрать материалы эпизода')); await click(claimCheckbox());
+    await click(button('Вибрати дописи цієї події')); await click(claimCheckbox());
     const first = host.querySelectorAll('.analysis-claim')[0];
-    await click([...first.querySelectorAll('button')].find((entry) => entry.textContent === 'Исправить вывод'));
+    await click([...first.querySelectorAll('button')].find((entry) => entry.textContent === 'Виправити висновок'));
     expect(claimCheckbox().checked).toBe(false); expect(claimCheckbox().disabled).toBe(true);
     const form = first.querySelector('.analysis-claim-edit');
-    await fill(formField(form, 'Обоснование вывода'), 'Редактор уточнил пределы поиска: назначение объекта остаётся неизвестным.');
-    expect(button('Применить проверенный разбор').disabled).toBe(true);
+    await fill(formField(form, 'Обґрунтування висновку'), 'Редактор уточнил пределы поиска: назначение объекта остаётся неизвестным.');
+    expect(button('Зберегти перевірене').disabled).toBe(true);
     await click(button('Готово')); expect(claimCheckbox().checked).toBe(false);
-    expect(first.textContent).toContain('Исправлено редактором');
+    expect(first.textContent).toContain('Виправлено редактором');
     await click(claimCheckbox());
     const second = host.querySelectorAll('.analysis-claim')[1];
-    await click([...second.querySelectorAll('button')].find((entry) => entry.textContent === 'Исправить вывод'));
-    await fill(formField(second.querySelector('.analysis-claim-edit'), 'Обоснование вывода'), 'Эта правка остаётся неотмеченной и не должна примениться.');
+    await click([...second.querySelectorAll('button')].find((entry) => entry.textContent === 'Виправити висновок'));
+    await fill(formField(second.querySelector('.analysis-claim-edit'), 'Обґрунтування висновку'), 'Эта правка остаётся неотмеченной и не должна примениться.');
     await click(button('Готово'));
-    await click(button('Применить проверенный разбор'));
+    await click(button('Зберегти перевірене'));
     const apply = server.requests.find((request) => request.path.endsWith('/apply'));
     expect(apply.body.claim_edits).toHaveLength(1);
     expect(Object.keys(apply.body.claim_edits[0]).sort()).toEqual(['id', 'text', 'suggested_verdict', 'explanation', 'limitations', 'next_step'].sort());
@@ -278,15 +301,15 @@ describe('assisted editorial review', () => {
   });
 
   it('retains the editor correction on editor_claim_exists instead of invalidating the whole job', async () => {
-    await begin(); await finishPreparation(); await click(button('Выбрать материалы эпизода'));
-    await click(button('Исправить вывод'));
-    await fill(formField(host.querySelector('.analysis-claim-edit'), 'Обоснование вывода'), 'Сохранённая локальная редакторская поправка.');
+    await begin(); await finishPreparation(); await click(button('Вибрати дописи цієї події'));
+    await click(button('Виправити висновок'));
+    await fill(formField(host.querySelector('.analysis-claim-edit'), 'Обґрунтування висновку'), 'Сохранённая локальная редакторская поправка.');
     await click(button('Готово')); await click(claimCheckbox());
-    server.applyExistsConflict = true; await click(button('Применить проверенный разбор'));
+    server.applyExistsConflict = true; await click(button('Зберегти перевірене'));
     expect(host.textContent).toContain('Этот тезис уже сохранён');
     expect(host.querySelector('.analysis-proposal')).not.toBeNull();
     expect(host.textContent).toContain('Сохранённая локальная редакторская поправка.');
-    expect(host.textContent).not.toContain('Материалы или разбор изменились');
+    expect(host.textContent).not.toContain('Дописи або перевірка змінилися');
     expect(claimCheckbox().checked).toBe(true);
   });
 

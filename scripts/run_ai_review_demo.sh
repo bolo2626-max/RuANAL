@@ -9,11 +9,11 @@ RUANAL_DATA_DIR="$RUANAL_ROOT/data/ai-review-demo"
 RUANAL_PORT=18082
 
 if [ ! -x "$RUANAL_PYTHON" ]; then
-  printf 'Не найдено окружение %s. Сначала выполните установку из README.md.\n' "$RUANAL_PYTHON" >&2
+  printf 'Не знайдено середовище %s. Спочатку виконайте встановлення з README.md.\n' "$RUANAL_PYTHON" >&2
   exit 1
 fi
 if [ ! -f "$RUANAL_ROOT/frontend/dist/index.html" ]; then
-  printf 'Интерфейс не собран. Выполните: VITE_API_BASE_URL= npm --prefix frontend run build\n' >&2
+  printf 'Інтерфейс не зібраний. Виконайте: VITE_API_BASE_URL= npm --prefix frontend run build\n' >&2
   exit 1
 fi
 
@@ -22,17 +22,17 @@ import socket
 import sys
 
 if sys.version_info[:2] != (3, 12):
-    raise SystemExit("Для этого учебного экземпляра нужен Python 3.12.")
+    raise SystemExit("Для навчального прикладу потрібен Python 3.12.")
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
     try:
         listener.bind(("127.0.0.1", int(sys.argv[1])))
     except OSError:
-        raise SystemExit(f"Порт {sys.argv[1]} занят или недоступен. Запуск остановлен; существующий процесс не изменён.")
+        raise SystemExit(f"Порт {sys.argv[1]} зайнятий або недоступний. Запуск зупинено; наявний процес не змінено.")
 RUANAL_CHECK
 
 mkdir -p "$RUANAL_DATA_DIR"
 cd "$RUANAL_ROOT"
-printf 'Учебный RuANAL: http://127.0.0.1:%s\nПодготовка по учебному сценарию; языковая модель не используется.\nТерминал должен оставаться открытым. Остановка: Ctrl+C.\n' "$RUANAL_PORT"
+printf 'Навчальний RuANAL: http://127.0.0.1:%s\nНавчальний приклад із вигаданими даними; справжній ШІ не використовується.\nЗалиште термінал відкритим. Зупинка: Ctrl+C.\n' "$RUANAL_PORT"
 
 exec env \
   RUANAL_DEMO_MODE=1 \

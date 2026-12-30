@@ -250,7 +250,7 @@ def test_demo_restart_rejects_working_rows_before_auth_store_is_created(collecto
         raise AssertionError("Authentication must not be initialized for an unsafe demo store")
 
     monkeypatch.setattr("app.auth.AuthStore", forbidden_auth)
-    with pytest.raises(RuntimeError, match="Учебный режим"):
+    with pytest.raises(RuntimeError, match="Навчальний режим"):
         with TestClient(create_app(unsafe)):
             pytest.fail("Unsafe demo startup unexpectedly succeeded")
     assert auth_attempts == []
@@ -273,7 +273,7 @@ def test_source_and_workflow_target_overlap_is_rejected_before_any_schema_or_aut
         raise AssertionError("No engine or create_all may run on an overlapping source destination")
 
     monkeypatch.setattr("app.workflow.store.create_engine", forbidden_engine)
-    with pytest.raises(ValueError, match="раздельными"):
+    with pytest.raises(ValueError, match="окремими"):
         with TestClient(create_app(settings)):
             pytest.fail("Overlapping source/workflow startup unexpectedly succeeded")
     assert engine_attempts == []

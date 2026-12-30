@@ -64,7 +64,7 @@ def _source_stamp(value: str | None) -> str | None:
             raise ValueError("Timezone is required")
         return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     except (ValueError, TypeError) as exc:
-        raise WorkflowError(422, "invalid_source_time", "Время источника должно содержать дату, время и часовой пояс.") from exc
+        raise WorkflowError(422, "invalid_source_time", "Укажіть дату, час і часовий пояс джерела.") from exc
 
 
 def _digest(value: Any) -> str:
@@ -73,7 +73,7 @@ def _digest(value: Any) -> str:
 
 def _editor_name(actor: Any) -> str:
     if getattr(actor, "role", None) != "editor":
-        raise WorkflowError(403, "editor_required", "Действие доступно редактору.")
+        raise WorkflowError(403, "editor_required", "Ця дія доступна редактору.")
     return str(actor.username)
 
 
@@ -83,7 +83,7 @@ class WorkflowStore:
         self.lease_seconds = int(settings.lease_seconds)
         self.renew_seconds = int(settings.renew_seconds)
         if self.lease_seconds <= 0 or self.renew_seconds <= 0:
-            raise ValueError("Workflow lease and renewal intervals must be positive")
+            raise ValueError("Строк дозволеного перегляду та інтервал оновлення мають бути додатними")
         database_url = str(settings.workflow_database_url)
         kwargs: dict[str, Any] = {"pool_pre_ping": True, "hide_parameters": True}
         if database_url.startswith("sqlite"):
@@ -117,17 +117,17 @@ class WorkflowStore:
                     with session.begin():
                         yield session
                 except IntegrityError as exc:
-                    raise WorkflowError(409, "write_conflict", "Данные уже изменены другим запросом. Обновите карточку.") from exc
+                    raise WorkflowError(409, "write_conflict", "Дані вже змінилися. Оновіть картку.") from exc
                 except OperationalError as exc:
                     if self.engine.dialect.name == "sqlite" and "locked" in str(exc.orig).lower():
-                        raise WorkflowError(409, "write_conflict", "Карточка изменяется другим запросом. Повторите после обновления.") from exc
-                    raise WorkflowError(503, "storage_unavailable", "Хранилище временно недоступно. Содержимое не выдано.") from exc
+                        raise WorkflowError(409, "write_conflict", "Картку зараз змінює інший запит. Оновіть її та повторіть дію.") from exc
+                    raise WorkflowError(503, "storage_unavailable", "Сховище тимчасово недоступне. Дані не передано.") from exc
 
     @staticmethod
     def _event(session: Session, event_id: str) -> Event:
         value = session.get(Event, event_id)
         if value is None:
-            raise WorkflowError(404, "event_not_found", "Событие не найдено.")
+            raise WorkflowError(404, "event_not_found", "Подію не знайдено.")
         return value
 
     @staticmethod
@@ -143,7 +143,7 @@ class WorkflowStore:
             raise WorkflowError(
                 409,
                 "version_conflict",
-                "Карточка изменилась. Загрузите текущую версию перед сохранением.",
+                "Картка змінилася. Завантажте поточну версію перед збереженням.",
                 current_version=value.working_version,
             )
         session.refresh(value)
@@ -236,13 +236,13 @@ class WorkflowStore:
     def import_demo(self, stage: str, actor: Any) -> dict[str, Any]:
         _editor_name(actor)
         if not self.demo_mode:
-            raise WorkflowError(403, "demo_disabled", "Синтетический импорт доступен только в явно включённом деморежиме.")
+            raise WorkflowError(403, "demo_disabled", "Навчальні матеріали можна імпортувати лише в увімкненому навчальному режимі.")
         if stage not in {"initial", "late"}:
-            raise WorkflowError(422, "invalid_stage", "Неизвестный этап импорта.")
+            raise WorkflowError(422, "invalid_stage", "Невідомий етап імпорту.")
         if stage == "late":
             with self._transaction() as session:
                 if session.scalar(select(func.count()).select_from(Event)) == 0:
-                    raise WorkflowError(409, "initial_import_required", "Сначала импортируйте исходную учебную выборку.")
+                    raise WorkflowError(409, "initial_import_required", "Спочатку імпортуйте початкову навчальну вибірку.")
         adapter = SyntheticAdapter()
         return self.import_batch(adapter.read_batch(stage), actor=actor, adapter_name=adapter.name)
 
@@ -260,12 +260,12 @@ class WorkflowStore:
             event_inputs = [IncomingEvent.model_validate(item) for item in batch.get("events", [])]
             message_inputs = [IncomingMessage.model_validate(item) for item in batch.get("messages", [])]
         except ValidationError as exc:
-            raise WorkflowError(422, "invalid_source_batch", "Источник нарушает контракт наблюдений; пакет не импортирован.") from exc
+            raise WorkflowError(422, "invalid_source_batch", "Дані джерела мають неправильну структуру. Пакет не імпортовано.") from exc
         if len(event_inputs) > 500 or len(message_inputs) > 2000:
-            raise WorkflowError(422, "batch_too_large", "Пакет превышает лимит пилотного адаптера.")
+            raise WorkflowError(422, "batch_too_large", "Пакет містить більше матеріалів, ніж дозволяє пілотна версія.")
         synthetic = bool(batch.get("synthetic", False))
         if synthetic and not self.demo_mode:
-            raise WorkflowError(403, "demo_disabled", "Учебные материалы запрещены вне деморежима.")
+            raise WorkflowError(403, "demo_disabled", "Навчальні матеріали доступні лише в навчальному режимі.")
         counts = {"stage": batch.get("stage", "supplied"), "inserted_messages": 0, "inserted_events": 0,
                   "inserted_candidates": 0, "duplicate_messages": 0}
         with self._transaction() as session:
@@ -289,7 +289,7 @@ class WorkflowStore:
             new_messages: list[Message] = []
             for incoming in message_inputs:
                 if incoming.synthetic != synthetic:
-                    raise WorkflowError(422, "source_class_mismatch", "Смешение учебных и рабочих наблюдений в одном пакете запрещено.")
+                    raise WorkflowError(422, "source_class_mismatch", "Навчальні й робочі матеріали не можна змішувати в одному пакеті.")
                 material = incoming.model_dump()
                 material["published_at"] = _source_stamp(incoming.published_at)
                 material["event_at"] = _source_stamp(incoming.event_at)
@@ -298,7 +298,7 @@ class WorkflowStore:
                 previous = session.get(Message, incoming.id)
                 if previous is not None:
                     if previous.fingerprint != fingerprint or previous.adapter != adapter_name:
-                        raise WorkflowError(409, "source_revision_conflict", "Исходное наблюдение неизменяемо. Исправление требует нового идентификатора версии.")
+                        raise WorkflowError(409, "source_revision_conflict", "Збережений матеріал джерела не можна переписати. Для виправлення потрібен новий ідентифікатор версії.")
                     counts["duplicate_messages"] += 1
                     continue
                 message = Message(
@@ -316,7 +316,7 @@ class WorkflowStore:
                 seen: set[str] = set()
                 for claim_input in incoming.claims:
                     if claim_input.id in seen or session.get(Claim, claim_input.id) is not None:
-                        raise WorkflowError(409, "claim_identity_conflict", "Идентификатор утверждения уже используется другим наблюдением.")
+                        raise WorkflowError(409, "claim_identity_conflict", "Цей ідентифікатор твердження вже використано в іншому матеріалі джерела.")
                     seen.add(claim_input.id)
                     session.add(Claim(
                         id=claim_input.id, message_id=message.id, question=claim_input.question, text=claim_input.text,
@@ -345,7 +345,7 @@ class WorkflowStore:
                         continue
                     session.add(Candidate(
                         id=candidate_id, event_id=value.id, message_id=message.id, status="pending",
-                        reason="Автоматическое предложение связи. Требуется решение редактора.",
+                        reason="Система пропонує зв’язок. Редактор має його перевірити.",
                         score=proposal.score, signals=list(proposal.signals),
                     ))
                     additions.setdefault(value.id, []).append(message.id)
@@ -435,8 +435,8 @@ class WorkflowStore:
                 "live_verified": False,
                 "last_import_at": max((message.received_at for message in messages), default=None),
                 "message_count": len(messages),
-                "message": "Учебный адаптер. Подключение рабочих источников не проверено."
-                           if self.demo_mode else "Рабочий адаптер не подключён. Автоматического доступа к сборщику нет.",
+                "message": "Навчальний набір даних. Підключення робочих джерел ще не перевірено."
+                           if self.demo_mode else "Робоче джерело не підключено. Автоматичного доступу до збирача немає.",
             },
             "events": [self._event_summary(value) for value in values],
             "candidates": [self._candidate_document(session, value) for value in candidates],
@@ -455,23 +455,23 @@ class WorkflowStore:
         with self._transaction() as session:
             message = session.get(Message, message_id)
             if message is None:
-                raise WorkflowError(404, "message_not_found", "Исходное наблюдение не найдено.")
+                raise WorkflowError(404, "message_not_found", "Матеріал джерела не знайдено.")
             return self._raw_document(session, message)
 
     def decide_candidate(self, candidate_id: str, *, status: str, reason: str, expected_version: int, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if status not in {"confirmed", "rejected", "uncertain"}:
-            raise WorkflowError(422, "invalid_link_status", "Неизвестный статус связи.")
+            raise WorkflowError(422, "invalid_link_status", "Невідомий статус зв’язку.")
         if status != "confirmed" and not reason.strip():
-            raise WorkflowError(422, "reason_required", "Укажите причину отклонения или сомнения в связи.")
+            raise WorkflowError(422, "reason_required", "Поясніть, чому відхиляєте зв’язок або сумніваєтеся в ньому.")
         with self._transaction() as session:
             candidate = session.get(Candidate, candidate_id)
             if candidate is None:
-                raise WorkflowError(404, "candidate_not_found", "Предложение связи не найдено.")
+                raise WorkflowError(404, "candidate_not_found", "Пропозицію зв’язку не знайдено.")
             value = self._event(session, candidate.event_id)
             self._bump(session, value, expected_version)
             candidate.status = status
-            candidate.reason = reason.strip() or "Связь с событием подтверждена редактором."
+            candidate.reason = reason.strip() or "Редактор підтвердив зв’язок із подією."
             candidate.decided_by = actor_name
             candidate.decided_at = _stamp()
             if status == "rejected":
@@ -486,35 +486,35 @@ class WorkflowStore:
         try:
             draft = DraftDocument.model_validate(document).model_dump()
         except ValidationError as exc:
-            raise WorkflowError(422, "invalid_draft", "Поля карточки не соответствуют редакционному контракту.") from exc
+            raise WorkflowError(422, "invalid_draft", "Перевірте заповнення полів картки.") from exc
         candidates = {entry.message_id: entry for entry in session.scalars(select(Candidate).where(Candidate.event_id == value.id)).all()}
         seen_claims: set[str] = set()
         seen_items: set[str] = set()
         for item in draft["items"]:
             if item["id"] in seen_items:
-                raise WorkflowError(422, "duplicate_item", "Идентификаторы пунктов сравнения должны различаться.")
+                raise WorkflowError(422, "duplicate_item", "Ідентифікатори пунктів порівняння мають відрізнятися.")
             seen_items.add(item["id"])
             for stream in ("ru", "ua"):
                 canonical_sides = []
                 for side in item[stream]:
                     claim = session.get(Claim, side["claim_id"])
                     if claim is None or claim.message_id not in candidates:
-                        raise WorkflowError(422, "unlinked_claim", "Утверждение не принадлежит предложениям связи этого события.")
+                        raise WorkflowError(422, "unlinked_claim", "Це твердження не належить до матеріалів, запропонованих для цієї події.")
                     if candidates[claim.message_id].status == "rejected":
-                        raise WorkflowError(422, "rejected_evidence", "Отклонённый источник нельзя включать в карточку.")
+                        raise WorkflowError(422, "rejected_evidence", "Відхилене джерело не можна включати до картки.")
                     if claim.id in seen_claims:
-                        raise WorkflowError(422, "duplicate_claim", "Одно утверждение нельзя учитывать в карточке дважды.")
+                        raise WorkflowError(422, "duplicate_claim", "Одне твердження не можна враховувати в картці двічі.")
                     seen_claims.add(claim.id)
                     message = session.get(Message, claim.message_id)
                     assert message is not None
                     if message.stream != stream:
-                        raise WorkflowError(422, "stream_mismatch", "Поток источника нельзя изменить в редакционной карточке.")
+                        raise WorkflowError(422, "stream_mismatch", "Потік джерела не можна змінювати в редакційній картці.")
                     if side.get("source_name") is not None and side["source_name"] != message.source_name:
-                        raise WorkflowError(422, "source_metadata_mismatch", "Название источника берётся из исходного наблюдения.")
+                        raise WorkflowError(422, "source_metadata_mismatch", "Назва джерела має збігатися з вихідним матеріалом.")
                     if side.get("published_at") is not None and _source_stamp(side["published_at"]) != message.published_at:
-                        raise WorkflowError(422, "source_metadata_mismatch", "Время сообщения берётся из исходного наблюдения.")
+                        raise WorkflowError(422, "source_metadata_mismatch", "Час повідомлення має збігатися з вихідним матеріалом.")
                     if side.get("chain_id") is not None and side["chain_id"] != claim.chain_id:
-                        raise WorkflowError(422, "source_metadata_mismatch", "Цепочка происхождения берётся из исходного наблюдения.")
+                        raise WorkflowError(422, "source_metadata_mismatch", "Ланцюжок походження має збігатися з вихідним матеріалом.")
                     canonical_sides.append(self._claim_side(claim, message, text=side["text"]))
                 item[stream] = canonical_sides
         return draft
@@ -533,28 +533,28 @@ class WorkflowStore:
     @staticmethod
     def _validate_approval(session: Session, value: Event, draft: dict[str, Any]) -> None:
         if not draft["summary"].strip():
-            raise WorkflowError(422, "summary_required", "Перед утверждением заполните редакционную сводку.")
+            raise WorkflowError(422, "summary_required", "Перед затвердженням заповніть редакційний підсумок.")
         if not draft["items"]:
-            raise WorkflowError(422, "evidence_required", "Карточка должна содержать хотя бы один пункт с источником.")
+            raise WorkflowError(422, "evidence_required", "Картка має містити хоча б один пункт із джерелом.")
         candidates = {entry.message_id: entry for entry in session.scalars(select(Candidate).where(Candidate.event_id == value.id)).all()}
         for item in draft["items"]:
             if item["relation"] == "unreviewed":
-                raise WorkflowError(422, "relation_unreviewed", "Редактор должен проверить отношение источников в каждом пункте.")
+                raise WorkflowError(422, "relation_unreviewed", "Редактор має перевірити співвідношення тверджень у кожному пункті.")
             if not item["ru"] and not item["ua"]:
-                raise WorkflowError(422, "empty_comparison", "Пункт сравнения не может быть пустым.")
+                raise WorkflowError(422, "empty_comparison", "Пункт порівняння не може бути порожнім.")
             if item["relation"] in {"agrees", "contradicts"} and len(item["ru"]) + len(item["ua"]) < 2:
                 # Relations describe claims, not national streams. Two sources
                 # within one stream can disagree while the other side is absent.
-                raise WorkflowError(422, "missing_comparable_claim", "Для согласия или противоречия нужны как минимум два утверждения.")
+                raise WorkflowError(422, "missing_comparable_claim", "Щоб визначити згоду або суперечність, потрібні щонайменше два твердження.")
             if item["relation"] == "missing" and bool(item["ru"]) == bool(item["ua"]):
-                raise WorkflowError(422, "invalid_missing_relation", "Статус отсутствующей стороны требует сведений ровно одного потока.")
+                raise WorkflowError(422, "invalid_missing_relation", "Статус відсутньої сторони можна вибрати, коли є відомості лише з одного потоку.")
             if item["verification"] in {"verified", "refuted"} and not item["evidence_note"].strip():
-                raise WorkflowError(422, "verification_basis_required", "Укажите основание проверки или опровержения детали.")
+                raise WorkflowError(422, "verification_basis_required", "Укажіть підставу для підтвердження або спростування деталі.")
             for stream in ("ru", "ua"):
                 for side in item[stream]:
                     claim = session.get(Claim, side["claim_id"])
                     if claim is None or claim.message_id not in candidates or candidates[claim.message_id].status != "confirmed":
-                        raise WorkflowError(422, "link_unconfirmed", "Подтвердите связь каждого включённого сообщения с событием.")
+                        raise WorkflowError(422, "link_unconfirmed", "Підтвердьте зв’язок кожного доданого повідомлення з подією.")
 
     @staticmethod
     def _counts(session: Session, draft: dict[str, Any]) -> dict[str, int]:
@@ -601,31 +601,31 @@ class WorkflowStore:
     def publish(self, event_id: str, *, expected_version: int, idempotency_key: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not idempotency_key.strip() or len(idempotency_key) > 128:
-            raise WorkflowError(422, "idempotency_key_required", "Для публикации нужен ключ повторяемого запроса.")
+            raise WorkflowError(422, "idempotency_key_required", "Для публікації потрібен ключ запиту, який захищає від повторного виконання.")
         with self._transaction() as session:
             value = self._event(session, event_id)
             command = session.get(PublicationCommand, (event_id, idempotency_key))
             if command is not None:
                 if command.expected_version != expected_version:
-                    raise WorkflowError(409, "idempotency_conflict", "Этот ключ уже использован для другой версии запроса.")
+                    raise WorkflowError(409, "idempotency_conflict", "Цей ключ уже використано для іншої версії запиту.")
                 # Return the current editorial state; never resurrect a withdrawn
                 # publication or replace a newer snapshot on a delayed retry.
                 return self._event_document(session, value)
             if value.approved_version is None or value.draft_status != "approved":
-                raise WorkflowError(422, "approval_required", "Перед публикацией утвердите текущую редакционную версию.")
+                raise WorkflowError(422, "approval_required", "Перед публікацією затвердьте поточну редакційну версію.")
             snapshot = session.get(ApprovalSnapshot, (event_id, value.approved_version))
             if snapshot is None:
-                raise WorkflowError(409, "approval_unavailable", "Утверждённая версия недоступна.")
+                raise WorkflowError(409, "approval_unavailable", "Затверджена версія недоступна.")
             if value.published_version == value.approved_version and value.publication_status == "published":
                 if value.working_version != expected_version:
-                    raise WorkflowError(409, "version_conflict", "Карточка изменилась. Обновите текущую версию.", current_version=value.working_version)
+                    raise WorkflowError(409, "version_conflict", "Картка змінилася. Завантажте поточну версію.", current_version=value.working_version)
                 session.add(PublicationCommand(
                     event_id=event_id, key=idempotency_key, expected_version=expected_version,
                     snapshot_revision=snapshot.revision, actor=actor_name, created_at=_stamp(),
                 ))
                 return self._event_document(session, value)
             if session.get(Publication, (event_id, snapshot.revision)) is not None:
-                raise WorkflowError(409, "snapshot_already_used", "Для повторной выдачи отозванной версии требуется новое утверждение.")
+                raise WorkflowError(409, "snapshot_already_used", "Щоб знову надати доступ до відкликаної версії, потрібне нове затвердження.")
             self._bump(session, value, expected_version, invalidate=False)
             published_at = _stamp()
             delivery_class = snapshot.payload["delivery_class"]
@@ -635,7 +635,7 @@ class WorkflowStore:
                 if delivery_class != "PERSONAL_SUMMARY" and previous.delivery_class == "PERSONAL_SUMMARY":
                     previous.status = "withdrawn"
                     previous.withdrawn_at = published_at
-                    previous.withdrawal_reason = "Уровень выдачи повышен; прежний личный доступ закрыт."
+                    previous.withdrawal_reason = "Рівень доступу обмежено. Попередній доступ із особистих пристроїв закрито."
             session.add(Publication(
                 event_id=event_id, revision=snapshot.revision, status="published", delivery_class=delivery_class,
                 published_at=published_at, published_by=actor_name,
@@ -652,11 +652,11 @@ class WorkflowStore:
     def revoke(self, event_id: str, *, expected_version: int, reason: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not reason.strip():
-            raise WorkflowError(422, "reason_required", "Укажите причину отзыва карточки.")
+            raise WorkflowError(422, "reason_required", "Укажіть причину відкликання картки.")
         with self._transaction() as session:
             value = self._event(session, event_id)
             if value.published_version is None or value.publication_status != "published":
-                raise WorkflowError(409, "publication_unavailable", "У события нет действующей публикации для отзыва.")
+                raise WorkflowError(409, "publication_unavailable", "Подія не має чинної публікації, яку можна відкликати.")
             self._bump(session, value, expected_version)
             publication = session.get(Publication, (event_id, value.published_version))
             assert publication is not None
@@ -670,17 +670,17 @@ class WorkflowStore:
     def _current_allowed(self, session: Session, event_id: str) -> tuple[ApprovalSnapshot, Publication]:
         value = session.get(Event, event_id)
         if value is None or value.published_version is None:
-            raise WorkflowError(404, "card_unavailable", "Опубликованная карточка недоступна.")
+            raise WorkflowError(404, "card_unavailable", "Опублікована картка недоступна.")
         if value.publication_status == "withdrawn":
-            raise WorkflowError(410, "card_withdrawn", "Карточка отозвана редакцией.")
+            raise WorkflowError(410, "card_withdrawn", "Редакція відкликала картку.")
         publication = session.get(Publication, (event_id, value.published_version))
         snapshot = session.get(ApprovalSnapshot, (event_id, value.published_version))
         if publication is None or snapshot is None or publication.status != "published":
-            raise WorkflowError(404, "card_unavailable", "Опубликованная карточка недоступна.")
+            raise WorkflowError(404, "card_unavailable", "Опублікована картка недоступна.")
         if publication.delivery_class != "PERSONAL_SUMMARY" or snapshot.payload.get("delivery_class") != "PERSONAL_SUMMARY":
             # No browser parameter, header, editor role, or guessed historical
             # revision is treated as proof of a managed remote environment.
-            raise WorkflowError(403, "delivery_restricted", "Этот материал недоступен в личном интерфейсе.")
+            raise WorkflowError(403, "delivery_restricted", "Цей матеріал недоступний в інтерфейсі для особистих пристроїв.")
         return snapshot, publication
 
     @staticmethod
@@ -735,5 +735,5 @@ class WorkflowStore:
         with self._transaction() as session:
             snapshot, _publication = self._current_allowed(session, event_id)
             if revision != snapshot.revision:
-                raise WorkflowError(409, "card_replaced", "Опубликована новая редакционная версия. Загрузите карточку заново.", latest_revision=snapshot.revision)
+                raise WorkflowError(409, "card_replaced", "Опубліковано нову редакційну версію. Завантажте картку знову.", latest_revision=snapshot.revision)
             return {"lease": self._lease(snapshot.revision)}

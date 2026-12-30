@@ -35,33 +35,33 @@ class ArticleStore:
     @property
     def generator_status(self):
         return {"adapter": self.generator.name, "mode": "test_template", "live_model_connected": False,
-                "message": "Черновик составлен по шаблону из утверждённых сведений. ИИ для написания текста здесь не используется."}
+                "message": "Чернетку складено за шаблоном із затверджених відомостей. ШІ тут не пише текст."}
 
     @staticmethod
     def _actor(actor):
         if getattr(actor, "role", None) not in {"editor", "journalist"}:
-            raise WorkflowError(403, "article_access_denied", "Материал недоступен.")
+            raise WorkflowError(403, "article_access_denied", "Матеріал недоступний.")
 
     def _row(self, session, article_id, actor):
         self._actor(actor)
         row = session.get(Article, article_id)
         if row is None:
-            raise WorkflowError(404, "article_not_found", "Материал не найден.")
+            raise WorkflowError(404, "article_not_found", "Матеріал не знайдено.")
         if actor.role != "editor" and row.owner != actor.username:
-            raise WorkflowError(403, "article_owner_required", "Материал доступен только автору и редактору.")
+            raise WorkflowError(403, "article_owner_required", "Матеріал доступний лише автору й редактору.")
         return row
 
     @staticmethod
     def _expected(row, expected):
         if row.working_version != expected:
-            raise WorkflowError(409, "article_version_conflict", "Материал изменился. Загрузите текущую версию.", current_version=row.working_version)
+            raise WorkflowError(409, "article_version_conflict", "Матеріал змінився. Завантажте поточну версію.", current_version=row.working_version)
 
     def _bump(self, session, row, expected):
         self._expected(row, expected)
         result = session.execute(update(Article).where(Article.id == row.id, Article.working_version == expected)
                                  .values(working_version=expected + 1, updated_at=_stamp()).execution_options(synchronize_session=False))
         if result.rowcount != 1:
-            raise WorkflowError(409, "article_version_conflict", "Материал изменился. Загрузите текущую версию.")
+            raise WorkflowError(409, "article_version_conflict", "Матеріал змінився. Завантажте поточну версію.")
         session.refresh(row)
 
     def _current(self, session, row, actor, *, allow_editor_archive=False):
@@ -70,27 +70,27 @@ class ArticleStore:
         except WorkflowError as error:
             if allow_editor_archive and actor.role == "editor" and error.status_code in {403, 404, 410}:
                 return None
-            raise WorkflowError(error.status_code, "article_basis_unavailable", "Основание материала недоступно. Дальнейшая выдача текста закрыта.") from error
+            raise WorkflowError(error.status_code, "article_basis_unavailable", "Розбір, на якому ґрунтується матеріал, недоступний. Показ тексту закрито.") from error
 
     @staticmethod
     def _require_current(row, current):
         if current is None or current["revision"] != row.source_revision:
-            raise WorkflowError(409, "article_basis_changed", "Опубликована новая версия основания. Обновите основание и повторно проверьте текст.")
+            raise WorkflowError(409, "article_basis_changed", "Опубліковано нову версію розбору. Оновіть основу матеріалу й повторно перевірте текст.")
 
     @staticmethod
     def _normalize(document, snapshot):
         try:
             result = ArticleDocument.model_validate(document).model_dump()
         except ValidationError as error:
-            raise WorkflowError(422, "invalid_article", "Поля материала не соответствуют контракту.") from error
+            raise WorkflowError(422, "invalid_article", "Перевірте заповнення полів матеріалу.") from error
         ids = {claim["id"] for claim in snapshot.get("claims", [])}
         block_ids = [block["id"] for block in result["blocks"]]
         if len(set(block_ids)) != len(block_ids) or {"title", "lead"}.intersection(block_ids):
-            raise WorkflowError(422, "duplicate_article_section", "Идентификаторы разделов должны различаться и не совпадать с title/lead.")
+            raise WorkflowError(422, "duplicate_article_section", "Ідентифікатори розділів мають відрізнятися й не збігатися з title або lead.")
         for section in _sections(result).values():
             refs = section["basis_claim_ids"]
             if len(set(refs)) != len(refs) or not set(refs) <= ids:
-                raise WorkflowError(422, "invalid_article_basis", "Основание должно ссылаться на утверждения выбранной версии разбора.")
+                raise WorkflowError(422, "invalid_article_basis", "Підстава має посилатися на твердження з вибраної версії розбору.")
         return result
 
     @staticmethod
@@ -99,7 +99,7 @@ class ArticleStore:
         for section in _sections(row.document).values():
             refs = section["basis_claim_ids"]
             if not refs or not set(refs) <= ids:
-                raise WorkflowError(422, "article_basis_required", "Укажите действующее основание для заголовка, лида и каждого раздела.")
+                raise WorkflowError(422, "article_basis_required", "Укажіть чинну підставу для заголовка, вступу й кожного розділу.")
 
     @staticmethod
     def _record(session, row, actor, action, note=""):
@@ -167,24 +167,24 @@ class ArticleStore:
         previous = session.get(ArticleCommand, (actor.username, key))
         if previous:
             if previous.request_digest != digest:
-                raise WorkflowError(409, "article_idempotency_conflict", "Этот ключ уже использован для другой команды.")
+                raise WorkflowError(409, "article_idempotency_conflict", "Цей ключ запиту вже використано для іншої дії.")
             return self._document(session, self._row(session, previous.article_id, actor), actor)
         public_case = self.casework.current_public_case(session, case_id)
         if public_case["revision"] != case_revision:
-            raise WorkflowError(409, "article_basis_changed", "Выбранная опубликованная версия изменилась. Обновите разбор.")
+            raise WorkflowError(409, "article_basis_changed", "Вибрана опублікована версія змінилася. Оновіть розбір.")
         snapshot = permitted_context(public_case)
         if not snapshot.get("claims"):
-            raise WorkflowError(422, "article_claims_required", "Для материала нужны проверяемые утверждения в опубликованном разборе.")
+            raise WorkflowError(422, "article_claims_required", "Щоб створити матеріал, опублікований розбір має містити твердження для перевірки.")
         try:
             generated = self.generator.generate(deepcopy(snapshot))
         except Exception as error:
-            raise WorkflowError(503, "article_generator_unavailable", "Составитель текста недоступен. Сохранённые материалы остаются в прежних версиях.") from error
+            raise WorkflowError(503, "article_generator_unavailable", "Не вдалося підготувати текст. Збережені матеріали не змінилися.") from error
         document = self._normalize(generated, snapshot)
         # A future asynchronous/model adapter may take time: do not save a result
         # after its source was replaced or withdrawn while generating.
         session.expire_all()
         if self.casework.current_public_case(session, case_id)["revision"] != case_revision:
-            raise WorkflowError(409, "article_basis_changed", "Основание изменилось во время подготовки текста. Повторите после проверки новой версии.")
+            raise WorkflowError(409, "article_basis_changed", "Розбір змінився під час підготовки тексту. Перевірте нову версію й повторіть дію.")
         now = _stamp()
         row = Article(id="art_" + uuid4().hex, owner=actor.username, case_id=case_id,
                       source_revision=case_revision, source_snapshot=snapshot, working_version=1,
@@ -233,26 +233,26 @@ class ArticleStore:
 
     def review(self, article_id, *, expected_version, reviews, decision, note, actor):
         if actor.role != "editor":
-            raise WorkflowError(403, "editor_required", "Проверка материала доступна редактору.")
+            raise WorkflowError(403, "editor_required", "Перевіряти матеріал може редактор.")
         with self.workflow._transaction() as session:
             row = self._row(session, article_id, actor)
             self._require_current(row, self._current(session, row, actor))
             if row.review_status != "in_review":
-                raise WorkflowError(409, "article_not_in_review", "Сначала передайте текущую версию материала на проверку.")
+                raise WorkflowError(409, "article_not_in_review", "Спочатку передайте поточну версію матеріалу на перевірку.")
             self._complete_references(row)
             next_reviews = deepcopy(row.reviews)
             seen = set()
             for check in reviews:
                 key = check["section_id"]
                 if key not in next_reviews or key in seen:
-                    raise WorkflowError(422, "invalid_section_review", "Укажите каждый существующий раздел не более одного раза.")
+                    raise WorkflowError(422, "invalid_section_review", "Укажіть кожен наявний розділ лише один раз.")
                 seen.add(key)
                 if check["status"] == "reviewed" and not check["note"].strip():
-                    raise WorkflowError(422, "article_review_note_required", "Укажите основание редакционной проверки формулировки.")
+                    raise WorkflowError(422, "article_review_note_required", "Поясніть, на чому ґрунтується перевірка цього формулювання.")
                 next_reviews[key] = {"status": check["status"], "note": check["note"].strip(),
                                      "reviewed_by": actor.username, "reviewed_at": _stamp()}
             if decision == "changes_requested" and not note.strip():
-                raise WorkflowError(422, "article_changes_note_required", "Укажите, какие правки нужны.")
+                raise WorkflowError(422, "article_changes_note_required", "Укажіть, які правки потрібні.")
             self._bump(session, row, expected_version)
             row.reviews = next_reviews
             row.approved_version = None
@@ -263,16 +263,16 @@ class ArticleStore:
 
     def approve(self, article_id, *, expected_version, actor):
         if actor.role != "editor":
-            raise WorkflowError(403, "editor_required", "Утверждение материала доступно редактору.")
+            raise WorkflowError(403, "editor_required", "Затверджувати матеріал може редактор.")
         with self.workflow._transaction() as session:
             row = self._row(session, article_id, actor)
             self._require_current(row, self._current(session, row, actor))
             if row.review_status != "in_review":
-                raise WorkflowError(409, "article_not_in_review", "Сначала передайте текущую версию материала на проверку.")
+                raise WorkflowError(409, "article_not_in_review", "Спочатку передайте поточну версію матеріалу на перевірку.")
             self._complete_references(row)
             if any(row.reviews.get(key, {}).get("status") != "reviewed" or not row.reviews.get(key, {}).get("note", "").strip()
                    for key in _sections(row.document)):
-                raise WorkflowError(422, "article_sections_unreviewed", "Проверьте формулировку и основание каждого раздела, включая заголовок и лид.")
+                raise WorkflowError(422, "article_sections_unreviewed", "Перевірте формулювання й підставу кожного розділу, зокрема заголовка та вступу.")
             self._bump(session, row, expected_version)
             row.review_status = "approved"
             row.approved_version = row.working_version
@@ -288,7 +288,7 @@ class ArticleStore:
             row = self._row(session, article_id, actor)
             current = self._current(session, row, actor)
             if current["revision"] != case_revision:
-                raise WorkflowError(409, "article_basis_changed", "Выберите текущую опубликованную версию разбора.")
+                raise WorkflowError(409, "article_basis_changed", "Виберіть поточну опубліковану версію розбору.")
             self._bump(session, row, expected_version)
             row.source_snapshot = permitted_context(current)
             row.source_revision = case_revision
@@ -312,14 +312,14 @@ class ArticleStore:
             current = self._current(session, row, actor, allow_editor_archive=True)
             current_revision = current["revision"] if current else row.source_revision
             if revision != row.working_version or case_revision != current_revision:
-                raise WorkflowError(409, "article_view_changed", "Материал или его опубликованное основание изменились. Обновите просмотр.")
+                raise WorkflowError(409, "article_view_changed", "Матеріал або опублікований розбір, на якому він ґрунтується, змінилися. Оновіть перегляд.")
             lease = self.workflow._lease(row.working_version)
             lease["case_revision"] = current_revision
             return {"lease": lease}
 
     def history(self, article_id, actor):
         if actor.role != "editor":
-            raise WorkflowError(403, "editor_required", "История материала доступна редактору.")
+            raise WorkflowError(403, "editor_required", "Історія матеріалу доступна редактору.")
         with self.workflow._transaction() as session:
             self._row(session, article_id, actor)
             return {"items": [{"version": entry.version, "source_revision": entry.source_revision,

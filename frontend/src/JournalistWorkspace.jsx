@@ -70,25 +70,25 @@ export default function JournalistWorkspace({ api, config, initialId, onNavigate
       const data = await api('/api/journalist/cards', { signal: controller.signal });
       if (!alive.current || epoch !== listGeneration.current) return;
       const remaining = config.lease_seconds * 1000 - (performance.now() - started);
-      if (remaining <= 0) { failAccess(new ApiError('Срок просмотра списка истёк.', 0)); return; }
+      if (remaining <= 0) { failAccess(new ApiError('Час перегляду списку минув.', 0)); return; }
       const next = Array.isArray(data?.items) ? data.items : [];
       const byId = new Map(next.map((entry) => [entry.id, entry]));
       latestListSnapshot.current = { byId, observedAt: ++observationOrder.current };
       // The selected identity survives while its GET is pending. A fresh denial
       // invalidates that request even if the transport ignores cancellation.
       if (selectedRequest.current && !byId.has(selectedRequest.current.id)) {
-        failAccess(new ApiError('Карточка больше не доступна в текущем списке.', 403));
+        failAccess(new ApiError('Картка більше недоступна в поточному списку.', 403));
         return;
       }
       const current = activeCardIdentity.current;
       if (current) {
         const fresh = byId.get(current.id);
-        if (!fresh) { failAccess(new ApiError('Карточка больше не доступна в текущем списке.', 403)); return; }
-        if (Number(fresh.revision) > Number(current.revision)) { failAccess(new ApiError('Опубликована новая версия карточки.', 409)); return; }
+        if (!fresh) { failAccess(new ApiError('Картка більше недоступна в поточному списку.', 403)); return; }
+        if (Number(fresh.revision) > Number(current.revision)) { failAccess(new ApiError('Опубліковано нову версію картки.', 409)); return; }
       }
       stopListTimers();
       // Only a successful list response can extend this list's lifetime.
-      listTimers.current.expiry = window.setTimeout(() => failAccess(new ApiError('Время подтверждённого просмотра списка истекло.', 0)), remaining);
+      listTimers.current.expiry = window.setTimeout(() => failAccess(new ApiError('Час підтвердженого перегляду списку минув.', 0)), remaining);
       listTimers.current.renewal = window.setTimeout(() => loadList(), Math.max(0, Math.min(config.renew_seconds * 1000, remaining - config.check_timeout_seconds * 1000 - 100)));
       setCards((current) => {
         // Refresh permitted entries without moving existing targets under the pointer.
@@ -124,18 +124,18 @@ export default function JournalistWorkspace({ api, config, initialId, onNavigate
     const isCurrent = () => alive.current && epoch === viewGeneration.current && !controller.signal.aborted;
     function adoptLease(lease, expectedCard, requestStarted) {
       if (!isCurrent()) return;
-      if (!lease || String(lease.revision) !== String(expectedCard.revision)) throw new ApiError('Опубликована новая версия карточки.', 409);
+      if (!lease || String(lease.revision) !== String(expectedCard.revision)) throw new ApiError('Опубліковано нову версію картки.', 409);
       const serverDuration = Number(lease.expires_in);
-      if (!Number.isFinite(serverDuration) || serverDuration <= 0) throw new ApiError('Срок просмотра не подтверждён сервером.', 0);
+      if (!Number.isFinite(serverDuration) || serverDuration <= 0) throw new ApiError('Сервер не підтвердив час перегляду.', 0);
       const datedDuration = (Date.parse(lease.expires_at) - Date.parse(lease.server_time)) / 1000;
       const duration = Math.min(serverDuration, config.lease_seconds, Number.isFinite(datedDuration) ? datedDuration : serverDuration);
       // Subtract the complete request duration; client wall-clock offsets cannot extend access.
       const remaining = duration * 1000 - (performance.now() - requestStarted);
-      if (remaining <= 0) throw new ApiError('Время подтверждённого просмотра истекло.', 0);
+      if (remaining <= 0) throw new ApiError('Час підтвердженого перегляду минув.', 0);
       stopLease();
       setCheckedAt(lease.server_time);
       leaseTimers.current.expiry = window.setTimeout(() => {
-        if (isCurrent()) failAccess(new ApiError('Время подтверждённого просмотра истекло.', 0));
+        if (isCurrent()) failAccess(new ApiError('Час підтвердженого перегляду минув.', 0));
       }, remaining);
       const suppliedRenewal = Number(lease.renew_after);
       const renewIn = Math.max(0, Math.min(Number.isFinite(suppliedRenewal) && suppliedRenewal > 0 ? suppliedRenewal * 1000 : config.renew_seconds * 1000, remaining - config.check_timeout_seconds * 1000 - 100));
@@ -155,11 +155,11 @@ export default function JournalistWorkspace({ api, config, initialId, onNavigate
     try {
       const result = await api(`/api/journalist/cards/${encodeURIComponent(id)}`, { signal: controller.signal });
       if (!isCurrent()) return;
-      if (!result?.card || result.card.id !== id || result.card.delivery_class !== 'PERSONAL_SUMMARY') throw new ApiError('Сервер не подтвердил разрешённую карточку.', 403);
+      if (!result?.card || result.card.id !== id || result.card.delivery_class !== 'PERSONAL_SUMMARY') throw new ApiError('Сервер не підтвердив доступ до картки.', 403);
       const snapshot = latestListSnapshot.current;
       const listed = snapshot?.byId.get(id);
-      if (snapshot && snapshot.observedAt > requestOrder && !listed) throw new ApiError('Карточка больше не доступна в текущем списке.', 403);
-      if (listed && Number(result.card.revision) < Number(listed.revision)) throw new ApiError('Опубликована новая версия карточки.', 409);
+      if (snapshot && snapshot.observedAt > requestOrder && !listed) throw new ApiError('Картка більше недоступна в поточному списку.', 403);
+      if (listed && Number(result.card.revision) < Number(listed.revision)) throw new ApiError('Опубліковано нову версію картки.', 409);
       adoptLease(result.lease, result.card, started);
       activeCardIdentity.current = { id: result.card.id, revision: result.card.revision };
       setCard(result.card);
@@ -184,13 +184,13 @@ export default function JournalistWorkspace({ api, config, initialId, onNavigate
     return () => { alive.current = false; listGeneration.current += 1; viewGeneration.current += 1; activeCardIdentity.current = null; selectedRequest.current = null; latestListSnapshot.current = null; viewController.current?.abort(); listController.current?.abort(); stopLease(); stopListTimers(); };
   }, []); // This data tree is remounted after every session or visibility gate.
 
-  const visibleCards = useMemo(() => cards.filter((entry) => `${entry.title} ${entry.summary || ''} ${locationLabel(entry.location)}`.toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru'))), [cards, search]);
+  const visibleCards = useMemo(() => cards.filter((entry) => `${entry.title} ${entry.summary || ''} ${locationLabel(entry.location)}`.toLocaleLowerCase('uk-UA').includes(search.trim().toLocaleLowerCase('uk-UA'))), [cards, search]);
 
   return <main className="workspace journalist-workspace" id="workspace-main">
-    <section className="workspace-heading"><div><div className="eyebrow">Для журналистов</div><h1>Карточки событий</h1><p>Кто сообщил. В чём источники сходятся. Что ещё нужно проверить.</p></div><div className="workspace-heading-actions"><Badge tone="success" icon="check">Только утверждённые версии</Badge><Button icon="refresh" onClick={() => loadList(true)} loading={listLoading}>Обновить список</Button></div></section>
-    <div className="journalist-caption"><span><strong>{cards.length}</strong> {cards.length === 1 ? 'доступная карточка' : cards.length > 1 && cards.length < 5 ? 'доступные карточки' : 'доступных карточек'}</span><span><Icon name="lock" size={15} />Исходные тексты и медиа доступны только редактору</span></div>
-    <div className="workspace-grid"><aside className="event-sidebar" aria-label="Утверждённые карточки"><div className="sidebar-heading"><h2>События</h2><span>{cards.length}</span></div><label className="search-field"><Icon name="search" size={18} /><input type="search" aria-label="Поиск по утверждённым карточкам" placeholder="Название, место или деталь" value={search} onChange={(change) => setSearch(change.target.value)} autoComplete="off" /></label>{listLoading && cards.length === 0 && <LoadingState label="Загружаем карточки…" />}<div className="event-list">{visibleCards.map((entry) => <button type="button" className={`event-list-item ${entry.id === selectedId ? 'selected' : ''}`} key={entry.id} onClick={() => openCard(entry.id, true)} aria-current={entry.id === selectedId ? 'true' : undefined}><div className="event-list-topline"><span>{formatDate(entry.event_at, { dateOnly: true })}</span><span className="event-index">v{entry.revision}</span></div><h3>{entry.title}</h3><p>{locationLabel(entry.location)}</p>{entry.summary && <p className="list-summary">{entry.summary}</p>}<Badge tone="success">Утверждено редактором</Badge><span className="event-list-arrow"><Icon name="arrow" size={17} /></span></button>)}</div>{!listLoading && visibleCards.length === 0 && <p className="sidebar-empty">{search ? 'По этому запросу утверждённых карточек нет.' : 'Редакция ещё не опубликовала доступные вам карточки.'}</p>}<p className="sidebar-note"><Icon name="info" size={17} />Совпадение сообщений и проверенность факта показаны отдельно в каждом пункте.</p></aside>
-    <section className="review-content journalist-content" ref={cardRegion} tabIndex="-1" aria-label="Выбранная карточка">{selectedId && <Button icon="back" className="mobile-list-return" onClick={() => document.querySelector(".event-sidebar")?.scrollIntoView({ block: "start", behavior: "instant" })}>К списку событий</Button>}<ErrorNotice error={cardError} />{cardLoading ? <LoadingState label="Проверяем доступ и загружаем карточку…" /> : card ? <><div className="connection-strip"><span className="health-dot live" /><span>Доступ подтверждён</span><time dateTime={checkedAt || undefined}>{formatDate(checkedAt)}</time></div><ComparisonCard card={card} /></> : <EmptyState title={cards.length ? 'Выберите карточку события' : 'Пока нет утверждённых карточек'}>{cards.length ? 'Обе версии будут видны в каждом пункте сравнения — вместе с источниками, временем и редакционной оценкой.' : 'Карточка появится здесь после редакционного утверждения и публикации. Отсутствие карточки не означает отсутствие события.'}</EmptyState>}</section>
+    <section className="workspace-heading"><div><div className="eyebrow">Для журналістів</div><h1>Картки подій</h1><p>Хто повідомив, де дані збігаються та що ще перевірити.</p></div><div className="workspace-heading-actions"><Badge tone="success" icon="check">Лише погоджені версії</Badge><Button icon="refresh" onClick={() => loadList(true)} loading={listLoading}>Оновити список</Button></div></section>
+    <div className="journalist-caption"><span><strong>{cards.length}</strong> {cards.length === 1 ? 'доступна картка' : cards.length > 1 && cards.length < 5 ? 'доступні картки' : 'доступних карток'}</span><span><Icon name="lock" size={15} />Оригінали текстів і медіа бачить лише редактор</span></div>
+    <div className="workspace-grid"><aside className="event-sidebar" aria-label="Погоджені картки"><div className="sidebar-heading"><h2>Події</h2><span>{cards.length}</span></div><label className="search-field"><Icon name="search" size={18} /><input type="search" aria-label="Пошук погоджених карток" placeholder="Назва, місце чи деталь" value={search} onChange={(change) => setSearch(change.target.value)} autoComplete="off" /></label>{listLoading && cards.length === 0 && <LoadingState label="Завантажуємо картки…" />}<div className="event-list">{visibleCards.map((entry) => <button type="button" className={`event-list-item ${entry.id === selectedId ? 'selected' : ''}`} key={entry.id} onClick={() => openCard(entry.id, true)} aria-current={entry.id === selectedId ? 'true' : undefined}><div className="event-list-topline"><span>{formatDate(entry.event_at, { dateOnly: true })}</span><span className="event-index">v{entry.revision}</span></div><h3>{entry.title}</h3><p>{locationLabel(entry.location)}</p>{entry.summary && <p className="list-summary">{entry.summary}</p>}<Badge tone="success">Погоджено редактором</Badge><span className="event-list-arrow"><Icon name="arrow" size={17} /></span></button>)}</div>{!listLoading && visibleCards.length === 0 && <p className="sidebar-empty">{search ? 'Погоджених карток за цим запитом немає.' : 'Редакція ще не опублікувала доступних вам карток.'}</p>}<p className="sidebar-note"><Icon name="info" size={17} />Збіг повідомлень і перевіреність факту вказані окремо для кожного пункту.</p></aside>
+    <section className="review-content journalist-content" ref={cardRegion} tabIndex="-1" aria-label="Вибрана картка">{selectedId && <Button icon="back" className="mobile-list-return" onClick={() => document.querySelector(".event-sidebar")?.scrollIntoView({ block: "start", behavior: "instant" })}>До списку подій</Button>}<ErrorNotice error={cardError} />{cardLoading ? <LoadingState label="Перевіряємо доступ і завантажуємо картку…" /> : card ? <><div className="connection-strip"><span className="health-dot live" /><span>Доступ підтверджено</span><time dateTime={checkedAt || undefined}>{formatDate(checkedAt)}</time></div><ComparisonCard card={card} /></> : <EmptyState title={cards.length ? 'Виберіть картку події' : 'Погоджених карток ще немає'}>{cards.length ? 'Обидві версії будуть разом у кожному пункті: з джерелами, часом і оцінкою редакції.' : 'Картка з’явиться після погодження й публікації. Її відсутність не означає відсутності події.'}</EmptyState>}</section>
     </div>
   </main>;
 }
