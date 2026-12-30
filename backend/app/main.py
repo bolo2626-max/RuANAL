@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -12,28 +12,7 @@ from .db import get_db
 from .schemas import ItemDetail, ItemList, Keyword, SimilarItem, Source, Tag
 from fastapi.staticfiles import StaticFiles
 
-settings = get_settings()
-app = FastAPI(title="RuANAL Dashboard API", version="0.1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.mount(
-    "/media_ru",
-    StaticFiles(directory="/home/bolo/PROJECTS/PY_PROJECTS/Teleparser/media_ru"),
-    name="media_ru"
-)
-
-app.mount(
-    "/media_ua",
-    StaticFiles(directory="/home/bolo/PROJECTS/PY_PROJECTS/Teleparser/media_ua"),
-    name="media_ua"
-)
-
+legacy_router = APIRouter()
 
 
 RUSSIAN_STOP_WORDS = {
@@ -170,12 +149,12 @@ def _row_dict(row: Any) -> dict[str, Any]:
     return dict(row._mapping)
 
 
-@app.get("/api/health")
+@legacy_router.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/sources", response_model=list[Source])
+@legacy_router.get("/api/sources", response_model=list[Source])
 def get_sources(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(text("""
         SELECT source_type, source_name, COUNT(*) AS count
@@ -234,7 +213,7 @@ def _fetch_items(db: Session, params: dict[str, Any], keyword_mode: str | None =
     """), params).fetchall()
 
 
-@app.get("/api/items", response_model=list[ItemList])
+@legacy_router.get("/api/items", response_model=list[ItemList])
 def get_items(
     source_name: str | None = None,
     source_type: str | None = None,
@@ -265,7 +244,7 @@ def get_items(
     return [_row_dict(row) for row in rows]
 
 
-@app.get("/api/items/{item_id}", response_model=ItemDetail)
+@legacy_router.get("/api/items/{item_id}", response_model=ItemDetail)
 def get_item(item_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     row = db.execute(text("""
         SELECT
@@ -282,7 +261,7 @@ def get_item(item_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     return data
 
 
-@app.get("/api/items/{item_id}/similar", response_model=list[SimilarItem])
+@legacy_router.get("/api/items/{item_id}/similar", response_model=list[SimilarItem])
 def get_similar_items(item_id: int, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     current = db.execute(text("""
         SELECT id, title, text, source_name, published_at, content_hash, grouped_id
@@ -379,12 +358,12 @@ def _get_keywords(where_clause: str, db: Session) -> list[dict[str, Any]]:
     return _keyword_counts(rows)
 
 
-@app.get("/api/keywords/daily", response_model=list[Keyword])
+@legacy_router.get("/api/keywords/daily", response_model=list[Keyword])
 def get_daily_keywords(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return _get_keywords("published_at >= CURDATE() AND published_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)", db)
 
 
-@app.get("/api/keywords/five-days", response_model=list[Keyword])
+@legacy_router.get("/api/keywords/five-days", response_model=list[Keyword])
 def get_five_days_keywords(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return _get_keywords("published_at >= DATE_SUB(NOW(), INTERVAL 5 DAY)", db)
 
@@ -398,11 +377,168 @@ def _get_tags(where_clause: str, db: Session) -> list[dict[str, Any]]:
     return _tag_counts(rows)
 
 
-@app.get("/api/tags/daily", response_model=list[Tag])
+@legacy_router.get("/api/tags/daily", response_model=list[Tag])
 def get_daily_tags(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return _get_tags("published_at >= CURDATE() AND published_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)", db)
 
 
-@app.get("/api/tags/five-days", response_model=list[Tag])
+@legacy_router.get("/api/tags/five-days", response_model=list[Tag])
 def get_five_days_tags(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return _get_tags("published_at >= DATE_SUB(NOW(), INTERVAL 5 DAY)", db)
+
+
+def create_app(config=None) -> FastAPI:
+    """Construct an import-safe app; persistent stores are opened on startup only."""
+    from contextlib import asynccontextmanager
+    import hmac
+
+    from fastapi import Request, Response
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, ConfigDict, Field
+    from .auth import AuthStore, COOKIE_NAME, get_actor, require_editor
+    from .workflow.routes import router as workflow_router
+    from .workflow.store import WorkflowStore
+
+    current = config or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(application):
+        application.state.auth = AuthStore(current)
+        application.state.workflow = WorkflowStore(current)
+        try:
+            yield
+        finally:
+            workflow = application.state.workflow
+            if hasattr(workflow, "close"):
+                workflow.close()
+            elif hasattr(workflow, "engine"):
+                workflow.engine.dispose()
+
+    application = FastAPI(title="RuANAL Editorial API", version="0.2.0", lifespan=lifespan,
+                          docs_url="/docs" if current.demo_mode else None,
+                          redoc_url=None, openapi_url="/openapi.json" if current.demo_mode else None)
+    application.state.settings = current
+
+    @application.middleware("http")
+    async def protect_delivery(request: Request, call_next):
+        path = request.url.path
+        protected = path.startswith("/api/") or path.startswith(("/media_ru", "/media_ua"))
+        public = path in ("/api/health", "/api/config", "/api/login")
+        try:
+            if protected and request.method != "OPTIONS":
+                origin = request.headers.get("origin")
+                self_origin = f"{request.url.scheme}://{request.url.netloc}"
+                allowed_origins = set(current.cors_origin_list) | {self_origin}
+                if origin and request.method not in ("GET", "HEAD") and origin not in allowed_origins:
+                    raise HTTPException(403, "Недопустимый источник запроса")
+                if not public:
+                    actor, csrf = request.app.state.auth.session(request.cookies.get(COOKIE_NAME))
+                    request.state.actor = actor
+                    request.state.csrf_token = csrf
+                    journalist_path = path.startswith("/api/journalist/") or path in ("/api/session", "/api/logout")
+                    if not journalist_path and actor.role != "editor":
+                        raise HTTPException(403, "Доступно только редактору")
+                    if request.method not in ("GET", "HEAD", "OPTIONS"):
+                        supplied = request.headers.get("x-csrf-token", "")
+                        if not hmac.compare_digest(supplied.encode(), csrf.encode()):
+                            raise HTTPException(403, "Требуется действующий CSRF-токен")
+            response = await call_next(request)
+        except HTTPException as error:
+            response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        if protected or "text/html" in response.headers.get("content-type", ""):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    # CORS wraps the access guard as well, so denials have consistent browser behavior.
+    application.add_middleware(CORSMiddleware, allow_origins=current.cors_origin_list,
+                               allow_credentials=True, allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+                               allow_headers=["Content-Type", "X-CSRF-Token"])
+
+    @application.exception_handler(RequestValidationError)
+    async def safe_validation_error(request, error):
+        return JSONResponse({"detail": "Некорректные данные запроса", "errors": [
+            {"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()
+        ]}, status_code=422, headers={"Cache-Control": "no-store"})
+
+    @application.exception_handler(Exception)
+    async def safe_server_error(request, error):
+        # The outer server error middleware may run after the access middleware
+        # unwinds. Keep its response private and never serialize an exception.
+        return JSONResponse({"detail": "Сервис временно недоступен. Повторите запрос позже."},
+                            status_code=500, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+    class LoginInput(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        username: str = Field(min_length=1, max_length=80)
+        password: str = Field(min_length=1, max_length=512)
+
+    class AccessInput(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        username: str = Field(min_length=1, max_length=80)
+
+    def session_document(actor, csrf):
+        return {"user": {"username": actor.username, "role": actor.role},
+                "demo_mode": current.demo_mode, "csrf_token": csrf}
+
+    @application.get("/api/config")
+    def public_config():
+        return {"demo_mode": current.demo_mode, "lease_seconds": current.lease_seconds,
+                "renew_seconds": current.renew_seconds, "check_timeout_seconds": current.check_timeout_seconds}
+
+    @application.post("/api/login")
+    def login(payload: LoginInput, request: Request, response: Response):
+        client = request.client.host if request.client else "unknown"
+        token, actor, csrf = request.app.state.auth.login(payload.username, payload.password, client)
+        old = request.cookies.get(COOKIE_NAME)
+        if old:
+            try:
+                previous, _ = request.app.state.auth.session(old)
+                request.app.state.auth.revoke(previous)
+            except HTTPException:
+                pass
+        response.set_cookie(COOKIE_NAME, token, max_age=current.session_seconds, httponly=True,
+                            secure=current.secure_cookie, samesite="lax", path="/")
+        return session_document(actor, csrf)
+
+    @application.get("/api/session")
+    def session(request: Request):
+        return session_document(get_actor(request), request.state.csrf_token)
+
+    @application.post("/api/logout")
+    def logout(request: Request, response: Response):
+        request.app.state.auth.revoke(get_actor(request))
+        response.delete_cookie(COOKIE_NAME, path="/", secure=current.secure_cookie, httponly=True, samesite="lax")
+        return {"status": "signed_out"}
+
+    @application.post("/api/editor/access/revoke")
+    def revoke_access(payload: AccessInput, request: Request):
+        actor = require_editor(request)
+        if actor.username == payload.username:
+            raise HTTPException(409, "Используйте выход для собственной сессии")
+        count = request.app.state.auth.revoke_user(payload.username, actor.username)
+        return {"status": "disabled", "revoked_sessions": count}
+
+    @application.post("/api/editor/access/restore")
+    def restore_access(payload: AccessInput, request: Request):
+        actor = require_editor(request)
+        request.app.state.auth.restore_user(payload.username, actor.username)
+        return {"status": "restored"}
+
+    application.include_router(workflow_router)
+    application.include_router(legacy_router)
+    for route, directory in (("/media_ru", current.media_ru_dir), ("/media_ua", current.media_ua_dir)):
+        if directory and Path(directory).is_dir():
+            application.mount(route, StaticFiles(directory=directory), name=route.lstrip("/"))
+    # A built frontend can be served on the same origin. The shell contains no source data.
+    frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if frontend.is_dir():
+        application.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+    return application
+
+
+app = create_app()
