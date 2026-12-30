@@ -30,6 +30,25 @@ def reject(response, statuses=(409, 422)):
     return data
 
 
+def test_editor_can_clear_current_feedback_without_erasing_earlier_history(pilot):
+    _, _, article = prepare_article(pilot)
+    article = submit_article(pilot.journalist, article)
+    note = "Замечание редактора, которое затем будет явно снято."
+    article = ok(pilot.editor.request("POST", f"/api/editor/articles/{article['id']}/review", json={
+        "expected_version": article["working_version"], "reviews": [], "decision": "review", "note": note,
+    }))["article"]
+    assert get_article(pilot.journalist, article["id"])["review_note"] == note
+    cleared = ok(pilot.editor.request("POST", f"/api/editor/articles/{article['id']}/review", json={
+        "expected_version": article["working_version"], "reviews": [], "decision": "review", "note": "",
+    }))["article"]
+    visible = get_article(pilot.journalist, article["id"])
+    assert visible["working_version"] == cleared["working_version"]
+    assert visible["review_note"] == ""
+    notes = [entry["note"] for entry in visible["history"] if entry["action"] == "reviewed"]
+    assert note in notes
+    assert notes[-1] == ""
+
+
 def test_article_creation_requires_published_current_allowed_source(pilot):
     current = prepare_case(pilot, publish=False)
     reject(pilot.journalist.request("POST", "/api/journalist/articles", json={
@@ -80,8 +99,8 @@ def test_generator_receives_only_published_projection_and_preserves_qualificatio
     assert article["source_snapshot"]["unknowns"] == published["unknowns"]
     quote_attributions = [source for claim in published["claims"] for source in claim["attributions"] if "Перевірка цитат" in source["source_name"]]
     assert {source["reporting_role"] for source in quote_attributions} == {"translation", "citation"}
-    assert "переводит чужое сообщение; перевод не означает подтверждения" in text
-    assert "цитирует чужое утверждение для проверки" in text
+    assert "перекладає чуже повідомлення; переклад не підтверджує його зміст" in text
+    assert "цитує чуже твердження для перевірки" in text
     assert len(article["source_snapshot"]["timeline"]) == 5
     claim_ids = {claim["id"] for claim in published["claims"]}
     references = article["document"]["title_basis"] + article["document"]["lead_basis"]

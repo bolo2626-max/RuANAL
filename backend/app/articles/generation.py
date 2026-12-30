@@ -47,20 +47,20 @@ class ArticleGenerator(Protocol):
 
 
 VERDICTS = {
-    "unverified": "утверждение ещё не проверено редакцией",
-    "supported": "утверждение подтверждено в указанных редакцией пределах",
-    "refuted": "утверждение опровергнуто указанными редакцией материалами",
-    "unsupported": "подтверждений в проверенных материалах не найдено; это не равнозначно опровержению",
-    "insufficient": "имеющихся данных недостаточно для вывода",
+    "unverified": "редакція ще не перевірила твердження",
+    "supported": "твердження підтверджено в межах, які вказала редакція",
+    "refuted": "твердження спростовано матеріалами, які вказала редакція",
+    "unsupported": "у перевірених матеріалах підтверджень не знайдено; це не означає спростування",
+    "insufficient": "наявних даних недостатньо для висновку",
 }
 REPORTING_ROLES = {
-    "assertion": "высказывает утверждение", "reprint": "перепечатывает сообщение",
-    "translation": "переводит чужое сообщение; перевод не означает подтверждения",
-    "citation": "цитирует чужое утверждение для проверки",
-    "correction": "публикует уточнение", "unknown": "роль публикации не установлена",
+    "assertion": "висловлює твердження", "reprint": "передруковує повідомлення",
+    "translation": "перекладає чуже повідомлення; переклад не підтверджує його зміст",
+    "citation": "цитує чуже твердження для перевірки",
+    "correction": "публікує уточнення", "unknown": "роль публікації не встановлено",
 }
-EVIDENCE_RELATIONS = {"supports": "поддерживает тезис", "contradicts": "противоречит тезису",
-                      "context": "даёт контекст", "inconclusive": "не позволяет проверить тезис"}
+EVIDENCE_RELATIONS = {"supports": "підтримує твердження", "contradicts": "суперечить твердженню",
+                      "context": "дає контекст", "inconclusive": "не дає змоги перевірити твердження"}
 
 
 def _text(value: Any) -> str:
@@ -70,7 +70,7 @@ def _text(value: Any) -> str:
 
 
 class TemplateArticleGenerator:
-    name = "approved-projection-template-v1"
+    name = "approved-projection-template-v2-uk"
 
     def generate(self, case: dict[str, Any]) -> dict[str, Any]:
         claims = case.get("claims", [])
@@ -78,48 +78,48 @@ class TemplateArticleGenerator:
         blocks = []
         for index, claim in enumerate(claims, 1):
             sources = list(dict.fromkeys(
-                f"{source['source_name']} ({REPORTING_ROLES.get(source.get('reporting_role'), 'роль публикации не установлена')})"
+                f"{source['source_name']} ({REPORTING_ROLES.get(source.get('reporting_role'), 'роль публікації не встановлено')})"
                 for source in claim.get("attributions", []) if source.get("source_name")
             ))
-            attribution = f"В опубликованном разборе указаны: {'; '.join(sources)}. " if sources else ""
+            attribution = f"В опублікованому розборі вказано: {'; '.join(sources)}. " if sources else ""
             # This is explicitly an editorial paraphrase, never a manufactured quote.
-            sentences = [f"{attribution}В редакционном изложении проверялось утверждение: {claim['text']}",
-                         f"Результат проверки: {VERDICTS.get(claim.get('verdict'), VERDICTS['unverified'])}."]
+            sentences = [f"{attribution}Редакція перевіряла таке твердження: {claim['text']}",
+                         f"Результат перевірки: {VERDICTS.get(claim.get('verdict'), VERDICTS['unverified'])}."]
             if claim.get("explanation"):
                 sentences.append(_text(claim["explanation"]))
             for evidence in claim.get("evidence_summaries", []):
                 if evidence.get("summary"):
-                    relation = EVIDENCE_RELATIONS.get(evidence.get("relation"), "связь с тезисом не оценена")
-                    sentences.append(f"Материал для проверки ({relation}): {_text(evidence['summary'])}")
+                    relation = EVIDENCE_RELATIONS.get(evidence.get("relation"), "зв’язок із твердженням не оцінено")
+                    sentences.append(f"Матеріал для перевірки ({relation}): {_text(evidence['summary'])}")
                 if evidence.get("explanation"):
-                    sentences.append(f"Применимость основания: {_text(evidence['explanation'])}")
+                    sentences.append(f"Що дає цей матеріал для перевірки: {_text(evidence['explanation'])}")
                 if evidence.get("limitations"):
-                    sentences.append(f"Ограничение этого материала: {_text(evidence['limitations'])}")
+                    sentences.append(f"Обмеження цього матеріалу: {_text(evidence['limitations'])}")
             if claim.get("limitations"):
-                sentences.append(f"Пределы вывода: {_text(claim['limitations'])}")
+                sentences.append(f"Межі висновку: {_text(claim['limitations'])}")
             if claim.get("next_step"):
-                sentences.append(f"Остаётся проверить: {_text(claim['next_step'])}")
-            blocks.append({"id": f"claim_{index}", "heading": f"Проверяемое утверждение {index}",
+                sentences.append(f"Ще потрібно перевірити: {_text(claim['next_step'])}")
+            blocks.append({"id": f"claim_{index}", "heading": f"Твердження для перевірки {index}",
                            "text": "\n\n".join(sentences), "basis_claim_ids": [claim["id"]]})
         unknown = " ".join(_text(case.get(key)) for key in ("context_limitations", "unknowns")).strip()
         if unknown:
-            blocks.append({"id": "limitations", "heading": "Что остаётся неизвестным",
+            blocks.append({"id": "limitations", "heading": "Що залишається невідомим",
                            "text": unknown, "basis_claim_ids": ids})
         timeline = case.get("timeline", [])
         if timeline:
-            entries = [f"{entry.get('published_at') or 'Время публикации не установлено'} — "
-                       f"{entry.get('source_name') or 'Название источника не указано'}. "
+            entries = [f"{entry.get('published_at') or 'Час публікації не встановлено'} — "
+                       f"{entry.get('source_name') or 'Назву джерела не вказано'}. "
                        f"{_text(entry.get('summary'))}" for entry in timeline]
-            blocks.append({"id": "timeline", "heading": "Как распространялись сообщения",
-                           "text": "Последовательность публикаций в проверенной выборке; самая ранняя найденная публикация не обязательно первоисточник.\n\n" + "\n\n".join(entries),
+            blocks.append({"id": "timeline", "heading": "Як поширювалися повідомлення",
+                           "text": "Послідовність публікацій у перевіреній вибірці. Найраніша знайдена публікація не обов’язково є першоджерелом.\n\n" + "\n\n".join(entries),
                            "basis_claim_ids": ids})
         sources = list(dict.fromkeys(
-            f"{source.get('source_name', 'Название источника не указано')} — {source.get('published_at') or 'время публикации не указано'}"
+            f"{source.get('source_name', 'Назву джерела не вказано')} — {source.get('published_at') or 'час публікації не вказано'}"
             for claim in claims for source in claim.get("attributions", [])
         ))
         if sources:
-            blocks.append({"id": "sources", "heading": "Источники опубликованного разбора",
+            blocks.append({"id": "sources", "heading": "Джерела опублікованого розбору",
                            "text": "\n".join(sources), "basis_claim_ids": ids})
-        return {"title": f"Разбор утверждений: {case['title']}", "title_basis": ids,
-                "lead": _text(case.get("summary")) or f"Редакционный разбор посвящён эпизоду: {case['title']}. Результаты отдельных проверок и их ограничения приведены ниже.",
+        return {"title": f"Розбір тверджень: {case['title']}", "title_basis": ids,
+                "lead": _text(case.get("summary")) or f"Редакційний розбір стосується епізоду: {case['title']}. Нижче — результати перевірки окремих тверджень та межі цих висновків.",
                 "lead_basis": ids, "blocks": blocks}

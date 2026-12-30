@@ -35,7 +35,7 @@ function articleFixture() {
     updated_at: '2026-12-07T11:00:00Z', synthetic: true, variant_of: null, approved_version: null, effective_approved: false,
     document: { title: ARTICLE_TITLE, title_basis: ['cc_demo'], lead: 'Учебный лид с ограниченным выводом.', lead_basis: ['cc_demo'], blocks: [{ id: 'block_demo', heading: 'Что проверено', text: BODY, basis_claim_ids: ['cc_demo'] }] },
     reviews: { title: { status: 'needs_review', note: '' }, lead: { status: 'needs_review', note: '' }, block_demo: { status: 'needs_review', note: '' } },
-    source_snapshot: caseFixture(), history: [], generator_status: { mode: 'test_template', live_model_connected: false, message: 'Учебный составитель. Языковая модель не подключена.' },
+    source_snapshot: caseFixture(), history: [], generator_status: { mode: 'test_template', live_model_connected: false, message: 'Чернетку складено за шаблоном із затверджених відомостей. ШІ тут не пише текст.' },
   };
 }
 
@@ -44,14 +44,23 @@ function lease(revision, caseRevision) {
 }
 
 function mockServer() {
-  const server = { case: caseFixture(), article: articleFixture(), articles: [articleFixture()], requests: [], unexpected: [], pendingArticle: null, pendingArticleList: null, pendingSave: null, pendingLease: null, failLease: false, rejectSave: false };
+  const server = { role: 'journalist', case: caseFixture(), article: articleFixture(), articles: [articleFixture()], requests: [], unexpected: [], pendingArticle: null, pendingArticleList: null, pendingSave: null, pendingLease: null, failLease: false, rejectSave: false };
   server.fetch = vi.fn(async (url, options = {}) => {
-    const path = new URL(String(url), 'http://fixture.local').pathname;
+    let path = new URL(String(url), 'http://fixture.local').pathname;
     const method = options.method || 'GET';
     const body = options.body ? JSON.parse(options.body) : undefined;
     server.requests.push({ path, method, body, signal: options.signal });
     if (path === '/api/config') return response({ casework_enabled: true, demo_mode: true, lease_seconds: 60, renew_seconds: 20, check_timeout_seconds: 5 });
-    if (path === '/api/session') return response({ user: { username: 'journalist', role: 'journalist' }, csrf_token: 'fixture-csrf', demo_mode: true });
+    if (path === '/api/session') return response({ user: { username: server.role, role: server.role }, csrf_token: 'fixture-csrf', demo_mode: true });
+    if (path === '/api/editor/ai/status') return response({ mode: 'disabled', available: false, live_model_connected: false });
+    if (path === '/api/editor/casework/collector/status') return response({ enabled: false, available: false, live_verified: false });
+    if (path === '/api/editor/casework/feed') return response({ items: [], synthetic: true });
+    if (path.startsWith('/api/editor/articles')) path = path.replace('/api/editor/articles', '/api/journalist/articles');
+    if (path === '/api/journalist/articles/article_demo/review' && method === 'POST') {
+      server.article = { ...server.article, working_version: server.article.working_version + 1, revision: server.article.revision + 1, review_note: body.note, reviews: Object.fromEntries(body.reviews.map((review) => [review.section_id, { status: review.status, note: review.note }])) };
+      server.articles = [server.article];
+      return response({ article: server.article, lease: lease(server.article.working_version, server.article.current_case_revision) });
+    }
     if (path === '/api/journalist/cases' && method === 'GET') return response({ items: [server.case], synthetic: true });
     if (path === '/api/journalist/cases/case_demo' && method === 'GET') return response({ case: server.case, lease: lease(server.case.revision) });
     if (path === '/api/journalist/cases/case_demo/lease') return response({ lease: lease(server.case.revision) });
@@ -80,7 +89,7 @@ function button(text) { const result = [...host.querySelectorAll('button')].find
 async function settle() { await act(async () => { await Promise.resolve(); }); }
 async function click(element) { await act(async () => { element.click(); }); await settle(); }
 async function mount() { await act(async () => { root.render(<App />); }); await settle(); }
-async function openArticle() { await mount(); await click(button('Мои материалы')); await click(button('Открыть материал')); expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain(BODY); }
+async function openArticle() { await mount(); await click(button('Мої статті')); await click(button('Відкрити статтю')); expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain(BODY); }
 async function editTitle(text = 'Ручная правка заголовка') {
   const input = [...host.querySelectorAll('input')].find((entry) => entry.value === ARTICLE_TITLE);
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -111,11 +120,11 @@ describe('casework and article privacy lifecycle', () => {
     await click([...host.querySelectorAll('button')].find((entry) => entry.textContent.includes(CASE_TITLE)));
     const claim = host.querySelector('.case-claim');
     expect(claim.textContent).toContain('Учебный RU'); expect(claim.textContent).toContain('Учебный UA');
-    expect(claim.textContent).toContain('Цитирует для проверки');
+    expect(claim.textContent).toContain('Цитує для перевірки');
     expect(claim.querySelector('[role="tab"]')).toBeNull();
-    await click(button('Подготовить черновик материала'));
+    await click(button('Створити чернетку статті'));
     expect(host.querySelector('.article-editor')).not.toBeNull();
-    expect(host.textContent).toContain('Языковая модель не подключена');
+    expect(host.textContent).toContain('ШІ тут не пише текст');
     const create = server.requests.find((entry) => entry.path === '/api/journalist/articles' && entry.method === 'POST');
     expect(Object.keys(create.body).sort()).toEqual(['case_id', 'case_revision', 'idempotency_key']);
     expect(create.body.case_revision).toBe(3);
@@ -125,14 +134,14 @@ describe('casework and article privacy lifecycle', () => {
   it('removes article text and its source snapshot immediately on offline', async () => {
     await openArticle();
     await act(async () => { online = false; window.dispatchEvent(new Event('offline')); });
-    closed(); expect(host.querySelector('h1')?.textContent).toBe('Нет соединения');
+    closed(); expect(host.querySelector('h1')?.textContent).toBe('Немає з’єднання');
     expect(host.textContent).not.toContain('В учебной выборке оснований');
   });
 
   it('does not resurrect a pending article after a refreshed list removes it', async () => {
-    server.pendingArticle = deferred(); await mount(); await click(button('Мои материалы')); await click(button('Открыть материал'));
+    server.pendingArticle = deferred(); await mount(); await click(button('Мої статті')); await click(button('Відкрити статтю'));
     const request = server.requests.find((entry) => entry.path === '/api/journalist/articles/article_demo');
-    server.articles = []; await click(button('Обновить список')); closed(); expect(request.signal.aborted).toBe(true);
+    server.articles = []; await click(button('Оновити список')); closed(); expect(request.signal.aborted).toBe(true);
     await act(async () => { server.pendingArticle.resolve(response({ article: server.article, lease: lease(1, 3) })); });
     await settle(); closed();
   });
@@ -140,8 +149,8 @@ describe('casework and article privacy lifecycle', () => {
   it('closes the old text when its case revision changes even if the article revision is unchanged', async () => {
     await openArticle();
     server.articles = [{ ...server.article, current_case_revision: 5, basis_status: 'recheck_required' }];
-    await click(button('Обновить список')); closed();
-    expect(host.querySelector('h1')?.textContent).toBe('Опубликована новая версия');
+    await click(button('Оновити список')); closed();
+    expect(host.querySelector('h1')?.textContent).toBe('Опубліковано нову версію');
   });
 
   it('renews the article with both revisions and closes it on an explicit dependency denial', async () => {
@@ -154,48 +163,84 @@ describe('casework and article privacy lifecycle', () => {
   it('keeps unsaved author text on a rejected save and requires an explicit discard before navigation', async () => {
     await openArticle();
     const input = await editTitle();
-    expect(button('Утверждённые разборы').disabled).toBe(true);
-    server.rejectSave = true; await click(button('Сохранить текст'));
+    expect(button('Погоджені перевірки').disabled).toBe(true);
+    server.rejectSave = true; await click(button('Зберегти текст'));
     expect(host.textContent).toContain('Учебная ошибка сохранения'); expect(input.value).toBe('Ручная правка заголовка');
-    await click(button('Отменить несохранённые правки'));
-    expect(input.value).toBe(ARTICLE_TITLE); expect(button('Утверждённые разборы').disabled).toBe(false);
+    await click(button('Скасувати незбережені правки'));
+    expect(input.value).toBe(ARTICLE_TITLE); expect(button('Погоджені перевірки').disabled).toBe(false);
   });
 
   it('settles an own save before adopting an in-flight list observing its new revision', async () => {
     await openArticle();
-    server.pendingArticleList = deferred(); await click(button('Обновить список'));
-    server.pendingSave = deferred(); const input = await editTitle(); await click(button('Сохранить текст'));
+    server.pendingArticleList = deferred(); await click(button('Оновити список'));
+    server.pendingSave = deferred(); const input = await editTitle(); await click(button('Зберегти текст'));
     expect(server.article.working_version).toBe(2);
     const list = server.pendingArticleList; server.pendingArticleList = null;
     await act(async () => { list.resolve(response({ items: server.articles })); }); await settle();
     expect(host.querySelector('.article-editor')).not.toBeNull(); expect(input.value).toBe('Ручная правка заголовка');
     await act(async () => { server.pendingSave.resolve(response({ article: server.article, lease: lease(2, 3) })); }); await settle();
-    expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain('Версия текста 2');
+    expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain('Версія тексту 2');
     expect([...host.querySelectorAll('input')].some((entry) => entry.value === 'Ручная правка заголовка')).toBe(true);
   });
 
   it('defers an in-flight old lease 409 during an own save, then obtains the saved version', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] }); await openArticle();
     server.pendingLease = deferred(); await act(async () => { await vi.advanceTimersByTimeAsync(20_001); });
-    server.pendingSave = deferred(); await editTitle(); await click(button('Сохранить текст'));
+    server.pendingSave = deferred(); await editTitle(); await click(button('Зберегти текст'));
     const oldLease = server.pendingLease; server.pendingLease = null;
     await act(async () => { oldLease.resolve(response({ detail: { code: 'article_view_changed', message: 'Версия изменилась.' } }, 409)); }); await settle();
     expect(host.querySelector('.article-editor')).not.toBeNull();
     await act(async () => { server.pendingSave.resolve(response({ article: server.article, lease: lease(2, 3) })); }); await settle();
-    expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain('Версия текста 2');
+    expect(host.querySelector('.article-editor')).not.toBeNull(); expect(host.textContent).toContain('Версія тексту 2');
   });
 
   it('still closes on withdrawal while an own-save response is pending', async () => {
-    await openArticle(); server.pendingArticleList = deferred(); await click(button('Обновить список'));
-    server.pendingSave = deferred(); await editTitle(); await click(button('Сохранить текст'));
+    await openArticle(); server.pendingArticleList = deferred(); await click(button('Оновити список'));
+    server.pendingSave = deferred(); await editTitle(); await click(button('Зберегти текст'));
     await act(async () => { server.pendingArticleList.resolve(response({ items: [] })); }); await settle(); closed();
     await act(async () => { server.pendingSave.resolve(response({ article: server.article, lease: lease(2, 3) })); }); await settle(); closed();
   });
 
   it('retains the original absolute content expiry while an own save is unresolved', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] }); await openArticle();
-    server.pendingSave = deferred(); await editTitle(); await click(button('Сохранить текст'));
+    server.pendingSave = deferred(); await editTitle(); await click(button('Зберегти текст'));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_001); }); closed();
     await act(async () => { server.pendingSave.resolve(response({ article: server.article, lease: lease(2, 3) })); }); await settle(); closed();
   });
+
+  it('saves an editor comment on its own and preserves or clears its explicit baseline safely', async () => {
+    server.role = 'editor';
+    server.article.review_status = 'in_review';
+    server.article.review_note = 'Ранее сохранённый общий комментарий.';
+    server.article.reviews = Object.fromEntries(Object.keys(server.article.reviews).map((id) => [id, { status: 'reviewed', note: 'Формулировка сверена.' }]));
+    server.articles = [server.article];
+    await mount(); await click(button('3Стаття')); await click(button('Відкрити статтю'));
+    const textarea = (caption) => [...host.querySelectorAll('label')].find((label) => label.firstChild?.textContent === caption)?.querySelector('textarea');
+    async function fillNote(element, value) { const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set; await act(async () => { setter.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })); }); }
+    expect(textarea('Коментар до статті').value).toBe('Ранее сохранённый общий комментарий.');
+    await fillNote(textarea('Обґрунтування перевірки редактора'), 'Уточнена проверка заголовка.');
+    await click(button('Зберегти перевірку й коментар'));
+    expect(server.article.review_note).toBe('Ранее сохранённый общий комментарий.');
+    await fillNote(textarea('Коментар до статті'), 'Только новый общий комментарий.');
+    expect(button('Зберегти перевірку й коментар').disabled).toBe(false);
+    expect(button('Погодити версію статті').disabled).toBe(true);
+    expect(button('3Стаття').disabled).toBe(true);
+    expect(button('Створити інший варіант').disabled).toBe(true);
+    expect([...host.querySelectorAll('input')].find((input) => input.value === ARTICLE_TITLE).disabled).toBe(true);
+    await click(button('Скасувати незбережені правки'));
+    expect(textarea('Коментар до статті').value).toBe('Ранее сохранённый общий комментарий.');
+    expect(button('Погодити версію статті').disabled).toBe(false);
+    await fillNote(textarea('Коментар до статті'), 'Только новый общий комментарий.');
+    await click(button('Зберегти перевірку й коментар'));
+    expect(server.article.review_note).toBe('Только новый общий комментарий.');
+    expect(button('3Стаття').disabled).toBe(false);
+    expect(button('Погодити версію статті').disabled).toBe(false);
+    await fillNote(textarea('Коментар до статті'), '');
+    expect(button('Зберегти перевірку й коментар').disabled).toBe(false);
+    await click(button('Зберегти перевірку й коментар'));
+    expect(server.article.review_note).toBe('');
+    const saves = server.requests.filter((request) => request.path === '/api/editor/articles/article_demo/review');
+    expect(saves.map((request) => request.body.note)).toEqual(['Ранее сохранённый общий комментарий.', 'Только новый общий комментарий.', '']);
+  });
+
 });

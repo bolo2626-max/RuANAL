@@ -37,7 +37,7 @@ class CaseworkStore:
     def _case(session: Session, case_id: str) -> Case:
         value = session.get(Case, case_id)
         if value is None:
-            raise WorkflowError(404, "case_not_found", "Разбор не найден.")
+            raise WorkflowError(404, "case_not_found", "Розбір не знайдено.")
         return value
 
     @staticmethod
@@ -49,7 +49,7 @@ class CaseworkStore:
         )
         if result.rowcount != 1:
             session.expire(value)
-            raise WorkflowError(409, "version_conflict", "Разбор изменился. Загрузите текущую версию.", current_version=value.working_version)
+            raise WorkflowError(409, "version_conflict", "Розбір змінився. Завантажте поточну версію.", current_version=value.working_version)
         session.refresh(value)
         if invalidate:
             value.approved_version = None
@@ -129,21 +129,29 @@ class CaseworkStore:
             document = self.workflow._raw_document(session, message)
             document["related_cases"] = self._related(session, message.id)
             items.append(document)
+        working_messages = [message for message in all_messages if not message.synthetic]
+        synthetic_messages = [message for message in all_messages if message.synthetic]
+        if working_messages:
+            source_message = "У сховищі є робочі матеріали. Статус останнього отримання показано окремо. Навчальні публікації мають власну позначку."
+            adapter = "mixed-observations" if synthetic_messages else "legacy-mysql"
+        else:
+            source_message = "Вигадані навчальні матеріали. Відеофайла немає. Робочі підключення не перевірено." if self.workflow.demo_mode else "Показано лише вже імпортовані матеріали. Робоче з’єднання ще не перевірено."
+            adapter = "casework-synthetic-fixtures" if self.workflow.demo_mode else "authorized-observations"
         return {
-            "items": items, "synthetic": self.workflow.demo_mode,
+            "items": items, "synthetic": bool(synthetic_messages) and not working_messages if all_messages else self.workflow.demo_mode,
             "source_status": {
-                "adapter": "casework-synthetic-fixtures" if self.workflow.demo_mode else "authorized-observations",
-                "connected": self.workflow.demo_mode, "live_verified": False,
+                "adapter": adapter,
+                "connected": self.workflow.demo_mode and not working_messages, "live_verified": False,
                 "last_import_at": max((item.received_at for item in all_messages), default=None),
                 "message_count": len(all_messages),
-                "message": "Вымышленные учебные наблюдения. Видеофайла нет. Рабочие подключения не проверены."
-                           if self.workflow.demo_mode else "Показаны только уже импортированные наблюдения. Живое подключение не проверено.",
+                "synthetic_count": len(synthetic_messages), "working_count": len(working_messages),
+                "message": source_message,
             },
         }
 
     def feed(self, stream: str | None = None, q: str = "") -> dict[str, Any]:
         if stream not in {None, "", "ru", "ua"}:
-            raise WorkflowError(422, "invalid_stream", "Допустимы потоки ru и ua.")
+            raise WorkflowError(422, "invalid_stream", "Виберіть потік ru або ua.")
         with self.workflow._transaction() as session:
             return self._feed(session, stream, q)
 
@@ -163,20 +171,20 @@ class CaseworkStore:
             kind = "other"
         return {
             "id": _id("ev_"), "message_id": message.id, "kind": kind,
-            "locator": "Описание в публикации; видеофайла нет." if kind == "video_description" else "Текст публикации; границы фрагмента уточняет редактор.",
-            "summary": str(metadata.get("evidence_summary") or "Публикация источника. Редактор должен сформулировать разрешённое описание основания.")[:8000],
-            "limitations": str(metadata.get("evidence_limitations") or "Содержание источника и связь с эпизодом ещё не проверены.")[:8000],
+            "locator": "Опис у публікації. Відеофайла немає." if kind == "video_description" else "Текст публікації. Межі фрагмента уточнює редактор.",
+            "summary": str(metadata.get("evidence_summary") or "Публікація джерела. Редактор має описати, що вона дає для перевірки й що можна показати журналісту.")[:8000],
+            "limitations": str(metadata.get("evidence_limitations") or "Зміст джерела та зв’язок з епізодом ще не перевірено.")[:8000],
             "checks": {name: {"status": "unreviewed", "note": ""} for name in ("origin", "location", "time", "integrity")},
         }
 
-    def _append_proposals(self, session: Session, value: Case, message_ids: list[str]) -> None:
+    def _append_proposals(self, session: Session, value: Case, message_ids: list[str], *, preserve_existing: bool = False) -> None:
         draft = deepcopy(value.draft)
         known_sources = {source_id for claim in draft["claims"] for source_id in claim["source_claim_ids"]}
         evidence_by_message = {evidence["message_id"]: evidence for evidence in draft["evidence"]}
         # A known claim-origin chain + exact structured predicate/value may
         # propose a common bucket. Wording alone never establishes equivalence.
         groups = {}
-        for claim in draft["claims"]:
+        for claim in ([] if preserve_existing else draft["claims"]):
             sources = [session.get(Claim, source_id) for source_id in claim["source_claim_ids"]]
             keys = {(item.chain_id, item.attributes.get("predicate"), _digest(item.attributes.get("value")))
                     for item in sources if item is not None and item.chain_id and item.attributes.get("predicate")}
@@ -198,7 +206,7 @@ class CaseworkStore:
                 if claim is None:
                     claim = {"id": _id("cc_"), "text": source.text, "source_claim_ids": [],
                              "verdict": "unverified", "explanation": "", "limitations": "",
-                             "next_step": "Проверить формулировку, происхождение и относимость доступных оснований.",
+                             "next_step": "Перевірити формулювання, походження матеріалів та їхній зв’язок із твердженням.",
                              "evidence_links": []}
                     draft["claims"].append(claim)
                     if source.chain_id and source.attributes.get("predicate"):
@@ -214,6 +222,70 @@ class CaseworkStore:
                 known_sources.add(source.id)
         value.draft = draft
 
+    @staticmethod
+    def _collector_identity(message: Message) -> tuple[str, str, str] | None:
+        metadata = message.source_metadata or {}
+        if message.synthetic or message.adapter != "legacy-mysql":
+            return None
+        identity, table = metadata.get("collector_id"), metadata.get("source_table")
+        if not isinstance(identity, (str, int)) or not str(identity) or table != f"content_items_{message.stream}":
+            return None
+        return message.stream, table, str(identity)
+
+    def _on_collector_import(self, session: Session, new_messages: list[Message], actor: str) -> dict[str, int]:
+        """Propose new immutable versions inside the source import transaction.
+
+        Identity comes from the fixed collector table and row, never from
+        semantic similarity. Earlier source links and per-claim decisions are
+        retained verbatim; new versions start as separate unverified proposals.
+        """
+        incoming: dict[tuple[str, str, str], list[Message]] = {}
+        for message in new_messages:
+            identity = self._collector_identity(message)
+            if identity is not None:
+                incoming.setdefault(identity, []).append(message)
+        counts = {"updated_cases": 0, "inserted_case_links": 0}
+        if not incoming:
+            return counts
+        for value in session.scalars(select(Case).where(Case.synthetic.is_(False)).order_by(Case.id)).all():
+            previous: dict[tuple[str, str, str], list[tuple[CaseLink, Message]]] = {}
+            existing_ids = set()
+            for link in self._links(session, value):
+                message = session.get(Message, link.message_id)
+                existing_ids.add(link.message_id)
+                identity = self._collector_identity(message)
+                if identity is not None:
+                    previous.setdefault(identity, []).append((link, message))
+            additions = []
+            for identity, versions in incoming.items():
+                if identity not in previous:
+                    continue
+                earlier = sorted(previous[identity], key=lambda entry: (entry[1].received_at, entry[1].id))
+                previous_link = earlier[-1][0]
+                for message in versions:
+                    if message.id not in existing_ids:
+                        additions.append((message, previous_link.kind, [entry[1].id for entry in earlier]))
+                        existing_ids.add(message.id)
+            if not additions:
+                continue
+            self._bump(session, value, value.working_version)
+            for message, kind, prior_ids in additions:
+                session.add(CaseLink(
+                    id=_id("cl_"), case_id=value.id, message_id=message.id, kind=kind, status="pending",
+                    reason="Збирач зберіг нову версію публікації, уже пов’язаної з розбором. Редактор ще не перевірив зміни та зв’язок.",
+                    signals=["Збігаються потік, таблиця та ідентифікатор публікації збирача.",
+                             "Зв’язок нової версії запропоновано для перевірки. Її зміст ще не підтверджено."],
+                ))
+            session.flush()
+            self._append_proposals(session, value, [message.id for message, _kind, _prior in additions], preserve_existing=True)
+            self._record(session, value, "source_imported", actor, adapter="legacy-mysql", stage="collector",
+                         messages=[message.id for message, _kind, _prior in additions],
+                         source_versions=[{"message_id": message.id, "previous_message_ids": prior_ids}
+                                          for message, _kind, prior_ids in additions])
+            counts["updated_cases"] += 1
+            counts["inserted_case_links"] += len(additions)
+        return counts
+
     def _search(self, session: Session, value: Case) -> list[str]:
         existing = {item.message_id: item for item in self._links(session, value)}
         seed = session.get(Message, value.seed_message_id)
@@ -228,7 +300,7 @@ class CaseworkStore:
                 continue
             session.add(CaseLink(
                 id=_id("cl_"), case_id=value.id, message_id=message_id, kind=proposal.kind,
-                status="pending", reason="Автоматическое предложение; требуется решение редактора.",
+                status="pending", reason="Система пропонує зв’язок. Редактор має його перевірити.",
                 signals=list(proposal.signals),
             ))
             added.append(message_id)
@@ -251,7 +323,7 @@ class CaseworkStore:
                 continue
             if previous_sources != claim["source_claim_ids"] or previous_evidence != claim["evidence_links"]:
                 claim["verdict"], claim["explanation"] = "unverified", ""
-                claim["next_step"] = "Основания изменились после отклонения материала; требуется новое редакционное решение."
+                claim["next_step"] = "Після відхилення матеріалу підстави змінилися. Потрібне нове рішення редактора."
             kept.append(claim)
         draft["claims"] = kept
         value.draft = draft
@@ -259,18 +331,18 @@ class CaseworkStore:
     def from_message(self, message_id: str, *, idempotency_key: str, create_separate: bool = False, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not idempotency_key.strip() or len(idempotency_key) > 128:
-            raise WorkflowError(422, "idempotency_key_required", "Для начала разбора нужен ключ повторяемого запроса.")
+            raise WorkflowError(422, "idempotency_key_required", "Щоб почати розбір, потрібен ключ запиту, який захищає від повторного виконання.")
         request_hash = _digest({"message_id": message_id, "create_separate": create_separate})
         with self.workflow._transaction() as session:
             command = session.get(StartCommand, (actor_name, idempotency_key))
             if command is not None:
                 if command.request_hash != request_hash:
-                    raise WorkflowError(409, "idempotency_conflict", "Ключ уже использован для другого запроса.")
+                    raise WorkflowError(409, "idempotency_conflict", "Цей ключ уже використано для іншого запиту.")
                 return {"case": self._document(session, self._case(session, command.case_id)), "created": False,
                         "requires_choice": False, "suggestions": []}
             seed = session.get(Message, message_id)
             if seed is None:
-                raise WorkflowError(404, "source_not_found", "Исходная публикация не найдена.")
+                raise WorkflowError(404, "source_not_found", "Вихідну публікацію не знайдено.")
             same_seed = session.scalar(select(Case).where(Case.seed_message_id == message_id))
             if same_seed is not None:
                 session.add(StartCommand(actor=actor_name, key=idempotency_key, request_hash=request_hash,
@@ -280,7 +352,7 @@ class CaseworkStore:
             for related in self._related(session, message_id):
                 if related["kind"] == "about_event":
                     suggestions.append({"id": related["id"], "title": related["title"],
-                                        "reason": "Эта публикация уже предложена или связана с разбором. Редактор выбирает существующий или отдельный эпизод."})
+                                        "reason": "Цю публікацію вже додано або запропоновано до розбору. Відкрийте наявний розбір або створіть окремий епізод."})
             suggested_ids = {item["id"] for item in suggestions}
             observations = list(session.scalars(select(Message).where(Message.synthetic == seed.synthetic).order_by(Message.id)).all())
             for existing_case in session.scalars(select(Case).where(Case.synthetic == seed.synthetic).order_by(Case.id)).all():
@@ -296,14 +368,14 @@ class CaseworkStore:
                 proposed = candidates(existing_seed, observations, anchors).get(message_id)
                 if proposed and proposed.kind == "about_event":
                     suggestions.append({"id": existing_case.id, "title": existing_case.title,
-                                        "reason": "Найдены признаки связи с существующим разбором; автоматического объединения нет."})
+                                        "reason": "Знайдено можливий зв’язок із наявним розбором. Об’єднання потребує рішення редактора."})
             if suggestions and not create_separate:
                 return {"case": None, "created": False, "requires_choice": True, "suggestions": suggestions}
             moment = _stamp()
             draft = CaseDraft(
-                title=("Разбор публикации: " + seed.source_name)[:300], location=seed.location, event_at=seed.event_at,
-                context_limitations="Начальная привязка предложена из публикации источника и ещё не проверена.",
-                unknowns="Время события не установлено." if not seed.event_at else "",
+                title=("Розбір публікації: " + seed.source_name)[:300], location=seed.location, event_at=seed.event_at,
+                context_limitations="Початкові відомості про епізод взято з публікації джерела. Їх ще не перевірено.",
+                unknowns="Час події не встановлено." if not seed.event_at else "",
             ).model_dump()
             value = Case(id=_id("case_"), seed_message_id=seed.id, origin_stream=seed.stream,
                          title=draft["title"], synthetic=seed.synthetic, working_version=1,
@@ -312,8 +384,8 @@ class CaseworkStore:
             session.add(value)
             session.flush()
             session.add(CaseLink(id=_id("cl_"), case_id=value.id, message_id=seed.id, kind="about_event",
-                                 status="pending", reason="Исходная публикация выбрана редактором; фактическая связь ещё не подтверждена.",
-                                 signals=["Точка входа в разбор. Поток источника не определяет вердикт."]))
+                                 status="pending", reason="Редактор вибрав початкову публікацію. Її зв’язок з епізодом ще не підтверджено.",
+                                 signals=["З цієї публікації почався розбір. Потік джерела не визначає висновок."]))
             session.flush()
             self._append_proposals(session, value, [seed.id])
             additions = self._search(session, value)
@@ -337,9 +409,9 @@ class CaseworkStore:
             value = self._case(session, case_id)
             link = session.get(CaseLink, link_id)
             if link is None or link.case_id != case_id:
-                raise WorkflowError(404, "link_not_found", "Предложенная связь не найдена в этом разборе.")
+                raise WorkflowError(404, "link_not_found", "Запропонований зв’язок не знайдено в цьому розборі.")
             if status not in {"pending", "confirmed", "rejected", "uncertain"} or kind not in {"about_event", "reused_media", "narrative"}:
-                raise WorkflowError(422, "invalid_link_decision", "Неизвестный тип или статус связи.")
+                raise WorkflowError(422, "invalid_link_decision", "Невідомий тип або статус зв’язку.")
             self._bump(session, value, expected_version)
             previous = {"status": link.status, "kind": link.kind}
             link.status, link.kind, link.reason = status, kind, reason.strip()
@@ -360,17 +432,17 @@ class CaseworkStore:
             value = self._case(session, case_id)
             message = session.get(Message, message_id)
             if message is None:
-                raise WorkflowError(404, "source_not_found", "Исходная публикация не найдена.")
+                raise WorkflowError(404, "source_not_found", "Вихідну публікацію не знайдено.")
             if message.synthetic != value.synthetic:
-                raise WorkflowError(422, "source_class_mismatch", "Учебные и рабочие наблюдения нельзя смешивать в одном разборе.")
+                raise WorkflowError(422, "source_class_mismatch", "Навчальні й робочі матеріали не можна змішувати в одному розборі.")
             if kind not in {"about_event", "reused_media", "narrative"} or not reason.strip():
-                raise WorkflowError(422, "link_reason_required", "Выберите тип связи и объясните ручное добавление.")
+                raise WorkflowError(422, "link_reason_required", "Виберіть тип зв’язку й поясніть, чому додаєте матеріал.")
             if any(link.message_id == message_id for link in self._links(session, value)):
-                raise WorkflowError(409, "link_exists", "Публикация уже присутствует в разборе; измените существующую связь.")
+                raise WorkflowError(409, "link_exists", "Публікація вже є в розборі. Змініть наявний зв’язок.")
             self._bump(session, value, expected_version)
             session.add(CaseLink(id=_id("cl_"), case_id=case_id, message_id=message_id, kind=kind,
                                  status="pending", reason=reason.strip(),
-                                 signals=["Материал добавлен редактором вручную; связь ещё требует отдельного решения."]))
+                                 signals=["Редактор додав матеріал вручну. Зв’язок ще потребує окремого рішення."]))
             session.flush()
             self._append_proposals(session, value, [message_id])
             self._record(session, value, "source_added", actor_name, message_id=message_id, kind=kind, reason=reason.strip())
@@ -379,15 +451,15 @@ class CaseworkStore:
     def import_demo(self, stage: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not self.workflow.demo_mode:
-            raise WorkflowError(403, "demo_disabled", "Учебный импорт доступен только в явно включённом деморежиме.")
+            raise WorkflowError(403, "demo_disabled", "Навчальні матеріали можна імпортувати лише в увімкненому навчальному режимі.")
         if stage not in {"initial", "late"}:
-            raise WorkflowError(422, "invalid_stage", "Неизвестный этап импорта.")
+            raise WorkflowError(422, "invalid_stage", "Невідомий етап імпорту.")
         batch = fixture_batch(stage)
         incoming_messages = [IncomingMessage.model_validate(item) for item in batch["messages"]]
         counts = {"stage": stage, "inserted_messages": 0, "duplicate_messages": 0, "updated_cases": 0}
         with self.workflow._transaction() as session:
             if stage == "late" and session.get(Message, "I01") is None:
-                raise WorkflowError(409, "initial_import_required", "Сначала импортируйте исходную учебную ленту.")
+                raise WorkflowError(409, "initial_import_required", "Спочатку імпортуйте початкову навчальну стрічку.")
             for incoming in incoming_messages:
                 material = incoming.model_dump()
                 for key in ("published_at", "received_at", "event_at"):
@@ -396,7 +468,7 @@ class CaseworkStore:
                 previous = session.get(Message, incoming.id)
                 if previous is not None:
                     if previous.fingerprint != fingerprint or previous.adapter != "casework-synthetic-fixtures":
-                        raise WorkflowError(409, "source_revision_conflict", "Исходное наблюдение неизменяемо; исправление требует новой версии источника.")
+                        raise WorkflowError(409, "source_revision_conflict", "Збережений матеріал джерела не можна переписати. Для виправлення потрібна нова версія джерела.")
                     counts["duplicate_messages"] += 1
                     continue
                 message = Message(
@@ -409,7 +481,7 @@ class CaseworkStore:
                 session.flush()
                 for incoming_claim in incoming.claims:
                     if session.get(Claim, incoming_claim.id) is not None:
-                        raise WorkflowError(409, "claim_identity_conflict", "Идентификатор исходного утверждения уже используется.")
+                        raise WorkflowError(409, "claim_identity_conflict", "Ідентифікатор вихідного твердження вже використано.")
                     session.add(Claim(id=incoming_claim.id, message_id=message.id, question=incoming_claim.question,
                                       text=incoming_claim.text, chain_id=incoming_claim.chain_id, chain_basis=incoming_claim.chain_basis,
                                       attributes={"predicate": incoming_claim.predicate, "value": incoming_claim.value, "total": incoming_claim.total}))
@@ -434,7 +506,7 @@ class CaseworkStore:
         try:
             draft = CaseDraft.model_validate(document).model_dump()
         except ValidationError as exc:
-            raise WorkflowError(422, "invalid_case_draft", "Черновик нарушает структуру разбора.") from exc
+            raise WorkflowError(422, "invalid_case_draft", "Перевірте структуру чернетки розбору.") from exc
         draft["event_at"] = _source_stamp(draft["event_at"] or None)
         allowed_messages = {link.message_id for link in self._links(session, value)}
         known_claims = {item["id"] for item in value.draft["claims"]}
@@ -447,38 +519,38 @@ class CaseworkStore:
         for evidence in draft["evidence"]:
             old_id = evidence["id"]
             if old_id in seen_evidence:
-                raise WorkflowError(422, "duplicate_evidence_id", "Основание повторяется в черновике.")
+                raise WorkflowError(422, "duplicate_evidence_id", "Підстава повторюється в чернетці.")
             seen_evidence.add(old_id)
             if re.fullmatch(r"new_evidence_[A-Za-z0-9_-]{1,90}", old_id):
                 evidence["id"] = _id("ev_")
             elif old_id not in known_evidence or known_evidence[old_id] != evidence["message_id"]:
-                raise WorkflowError(422, "unknown_evidence_id", "Основание не принадлежит этому разбору или меняет исходный материал.")
+                raise WorkflowError(422, "unknown_evidence_id", "Підстава не належить до цього розбору або посилається на інший вихідний матеріал.")
             assigned_evidence[old_id] = evidence["id"]
             if evidence["message_id"] not in allowed_messages:
-                raise WorkflowError(422, "unlinked_evidence", "Основание должно относиться к материалу, связанному с этим разбором.")
+                raise WorkflowError(422, "unlinked_evidence", "Підстава має стосуватися матеріалу, пов’язаного з цим розбором.")
         seen_claims = set()
         for claim in draft["claims"]:
             old_id = claim["id"]
             if old_id in seen_claims:
-                raise WorkflowError(422, "duplicate_claim_id", "Редакционное утверждение повторяется в черновике.")
+                raise WorkflowError(422, "duplicate_claim_id", "Редакційне твердження повторюється в чернетці.")
             seen_claims.add(old_id)
             if re.fullmatch(r"new_claim_[A-Za-z0-9_-]{1,90}", old_id):
                 claim["id"] = _id("cc_")
             elif old_id not in known_claims:
-                raise WorkflowError(422, "unknown_case_claim", "Редакционное утверждение не принадлежит этому разбору.")
+                raise WorkflowError(422, "unknown_case_claim", "Редакційне твердження не належить до цього розбору.")
             if len(claim["source_claim_ids"]) != len(set(claim["source_claim_ids"])):
-                raise WorkflowError(422, "duplicate_source_reference", "Исходное утверждение нельзя учитывать дважды в одном пункте.")
+                raise WorkflowError(422, "duplicate_source_reference", "Вихідне твердження не можна враховувати двічі в одному пункті.")
             for source_id in claim["source_claim_ids"]:
                 source = session.get(Claim, source_id)
                 if source is None or source.message_id not in allowed_messages:
-                    raise WorkflowError(422, "unlinked_source_claim", "Исходное утверждение должно относиться к материалу этого разбора.")
+                    raise WorkflowError(422, "unlinked_source_claim", "Вихідне твердження має стосуватися матеріалу цього розбору.")
             seen_links = set()
             for link in claim["evidence_links"]:
                 evidence_id = assigned_evidence.get(link["evidence_id"])
                 if evidence_id is None:
-                    raise WorkflowError(422, "unknown_evidence_reference", "Ссылка ведёт на отсутствующее основание.")
+                    raise WorkflowError(422, "unknown_evidence_reference", "Посилання веде на підставу, якої немає в розборі.")
                 if evidence_id in seen_links:
-                    raise WorkflowError(422, "duplicate_evidence_reference", "Связь с одним основанием нельзя учитывать дважды в утверждении.")
+                    raise WorkflowError(422, "duplicate_evidence_reference", "Зв’язок з однією підставою не можна враховувати двічі в твердженні.")
                 seen_links.add(evidence_id)
                 link["evidence_id"] = evidence_id
         return draft
@@ -495,36 +567,36 @@ class CaseworkStore:
 
     def _validate_approval(self, session: Session, value: Case, draft: dict[str, Any]) -> None:
         if not draft["summary"]:
-            raise WorkflowError(422, "summary_required", "Перед утверждением заполните редакционную сводку.")
+            raise WorkflowError(422, "summary_required", "Перед затвердженням заповніть редакційний підсумок.")
         if not draft["claims"]:
-            raise WorkflowError(422, "claim_required", "Разбор должен содержать хотя бы одно отдельное утверждение.")
+            raise WorkflowError(422, "claim_required", "Розбір має містити хоча б одне окреме твердження.")
         links = {item.message_id: item for item in self._links(session, value)}
         evidence = {item["id"]: item for item in draft["evidence"]}
         for claim in draft["claims"]:
             if not claim["explanation"]:
-                raise WorkflowError(422, "claim_explanation_required", "Каждый вердикт требует отдельного редакционного объяснения.")
+                raise WorkflowError(422, "claim_explanation_required", "Поясніть редакційний висновок щодо кожного твердження.")
             if not claim["source_claim_ids"] and not claim["evidence_links"]:
-                raise WorkflowError(422, "claim_references_required", "У утверждения должны быть проверяемые ссылки на источники или основания.")
+                raise WorkflowError(422, "claim_references_required", "Додайте до твердження перевірювані посилання на джерела або матеріали перевірки.")
             if claim["verdict"] in {"unverified", "unsupported", "insufficient"} and not (claim["limitations"] or claim["next_step"]):
-                raise WorkflowError(422, "claim_limits_required", "Для непроверенного или недостаточно обоснованного утверждения укажите ограничения или следующий шаг.")
+                raise WorkflowError(422, "claim_limits_required", "Якщо твердження ще не перевірено або даних замало, укажіть обмеження чи наступний крок.")
             for source_id in claim["source_claim_ids"]:
                 source = session.get(Claim, source_id)
                 if source is None or source.message_id not in links or links[source.message_id].status != "confirmed":
-                    raise WorkflowError(422, "link_unconfirmed", "Подтвердите тип связи каждого используемого исходного сообщения.")
+                    raise WorkflowError(422, "link_unconfirmed", "Підтвердьте тип зв’язку кожного використаного повідомлення джерела.")
             required_relation = {"supported": "supports", "refuted": "contradicts"}.get(claim["verdict"])
             if required_relation and not any(item["relation"] == required_relation and item["explanation"] for item in claim["evidence_links"]):
-                raise WorkflowError(422, "verdict_evidence_required", "Подтверждение или опровержение требует соответствующего основания и объяснения его применимости.")
+                raise WorkflowError(422, "verdict_evidence_required", "Щоб підтвердити або спростувати твердження, додайте відповідну підставу й поясніть, що саме вона доводить.")
             for evidence_link in claim["evidence_links"]:
                 item = evidence[evidence_link["evidence_id"]]
                 if links[item["message_id"]].status != "confirmed":
-                    raise WorkflowError(422, "evidence_link_unconfirmed", "Подтвердите связь материала, используемого как основание.")
+                    raise WorkflowError(422, "evidence_link_unconfirmed", "Підтвердьте зв’язок матеріалу, який використано як підставу.")
                 if not item["summary"] or not item["locator"]:
-                    raise WorkflowError(422, "evidence_description_required", "У основания нужны разрешённое описание и указатель фрагмента.")
+                    raise WorkflowError(422, "evidence_description_required", "Додайте дозволений до показу опис підстави й укажіть фрагмент.")
                 if evidence_link["relation"] in {"supports", "contradicts"} and not evidence_link["explanation"]:
-                    raise WorkflowError(422, "evidence_scope_required", "Объясните, какую часть утверждения подтверждает или опровергает основание.")
+                    raise WorkflowError(422, "evidence_scope_required", "Поясніть, яку частину твердження підтверджує або спростовує підстава.")
                 for check in item["checks"].values():
                     if check["status"] == "confirmed" and not check["note"]:
-                        raise WorkflowError(422, "check_basis_required", "Подтверждённая проверка происхождения, места, времени или целостности требует основания.")
+                        raise WorkflowError(422, "check_basis_required", "Поясніть, на чому ґрунтується підтвердження походження, місця, часу або цілісності матеріалу.")
 
     @staticmethod
     def _reporting_role(message: Message, source_id: str | None = None) -> str:
@@ -555,9 +627,14 @@ class CaseworkStore:
                     chains.add(source.chain_id)
                     message_chains.setdefault(message.id, set()).add(source.chain_id)
                 message_claim_texts.setdefault(message.id, []).append(claim["text"])
+                reviewed_role = source.attributes.get("reporting_role") if (
+                    source.attributes.get("derived_origin") == "ai_review" and source.attributes.get("reviewed_by")
+                ) else None
+                if reviewed_role not in {"assertion", "reprint", "translation", "citation", "correction", "unknown"}:
+                    reviewed_role = None
                 attribution = {"source_name": message.source_name, "stream": message.stream,
                                "published_at": message.published_at, "chain_id": source.chain_id,
-                               "reporting_role": CaseworkStore._reporting_role(message, source.id),
+                               "reporting_role": reviewed_role or CaseworkStore._reporting_role(message, source.id),
                                "material_relation": links[message.id].kind}
                 fingerprint = _digest(attribution)
                 if fingerprint not in seen_attributions:
@@ -588,7 +665,7 @@ class CaseworkStore:
             else:
                 # Only already approved editorial propositions are reused.
                 # Neither raw text nor a private source claim is copied.
-                summary = "Утверждения на проверке: " + " ".join(dict.fromkeys(message_claim_texts.get(message.id, [])))
+                summary = "Твердження на перевірці: " + " ".join(dict.fromkeys(message_claim_texts.get(message.id, [])))
             visible["timeline"].append({
                 "id": _id("tl_"), "source_name": message.source_name, "stream": message.stream,
                 "published_at": message.published_at, "received_at": message.received_at, "event_at": message.event_at,
@@ -614,27 +691,27 @@ class CaseworkStore:
     def publish(self, case_id: str, *, expected_version: int, idempotency_key: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not idempotency_key.strip() or len(idempotency_key) > 128:
-            raise WorkflowError(422, "idempotency_key_required", "Для публикации нужен ключ повторяемого запроса.")
+            raise WorkflowError(422, "idempotency_key_required", "Для публікації потрібен ключ запиту, який захищає від повторного виконання.")
         with self.workflow._transaction() as session:
             value = self._case(session, case_id)
             command = session.get(PublishCommand, (case_id, idempotency_key))
             if command is not None:
                 if command.expected_version != expected_version:
-                    raise WorkflowError(409, "idempotency_conflict", "Ключ уже использован для другой версии запроса.")
+                    raise WorkflowError(409, "idempotency_conflict", "Цей ключ уже використано для іншої версії запиту.")
                 return self._document(session, value)
             if value.approved_version is None or value.draft_status != "approved":
-                raise WorkflowError(422, "approval_required", "Сначала утвердите текущую редакционную версию разбора.")
+                raise WorkflowError(422, "approval_required", "Спочатку затвердьте поточну редакційну версію розбору.")
             snapshot = session.get(CaseSnapshot, (case_id, value.approved_version))
             if snapshot is None:
-                raise WorkflowError(409, "approval_unavailable", "Утверждённый снимок недоступен.")
+                raise WorkflowError(409, "approval_unavailable", "Затверджена версія недоступна.")
             if value.published_version == snapshot.revision and value.publication_status == "published":
                 if expected_version != value.working_version:
-                    raise WorkflowError(409, "version_conflict", "Разбор изменился. Загрузите текущую версию.", current_version=value.working_version)
+                    raise WorkflowError(409, "version_conflict", "Розбір змінився. Завантажте поточну версію.", current_version=value.working_version)
                 session.add(PublishCommand(case_id=case_id, key=idempotency_key, expected_version=expected_version,
                                            snapshot_revision=snapshot.revision, actor=actor_name, created_at=_stamp()))
                 return self._document(session, value)
             if session.get(CasePublication, (case_id, snapshot.revision)) is not None:
-                raise WorkflowError(409, "snapshot_already_used", "Для повторной выдачи отозванного снимка требуется новое утверждение.")
+                raise WorkflowError(409, "snapshot_already_used", "Щоб знову надати доступ до відкликаної версії, потрібне нове затвердження.")
             self._bump(session, value, expected_version, invalidate=False)
             moment, delivery = _stamp(), snapshot.payload["delivery_class"]
             for previous in session.scalars(select(CasePublication).where(CasePublication.case_id == case_id)).all():
@@ -642,7 +719,7 @@ class CaseworkStore:
                     previous.status = "superseded"
                 if delivery != "PERSONAL_SUMMARY" and previous.delivery_class == "PERSONAL_SUMMARY":
                     previous.status, previous.withdrawn_at = "withdrawn", moment
-                    previous.withdrawal_reason = "Класс выдачи повышен; прежний личный доступ закрыт."
+                    previous.withdrawal_reason = "Рівень доступу обмежено. Попередній доступ із особистих пристроїв закрито."
             session.add(CasePublication(case_id=case_id, revision=snapshot.revision, status="published", delivery_class=delivery,
                                        published_at=moment, published_by=actor_name))
             session.add(PublishCommand(case_id=case_id, key=idempotency_key, expected_version=expected_version,
@@ -654,11 +731,11 @@ class CaseworkStore:
     def revoke(self, case_id: str, *, expected_version: int, reason: str, actor: Any) -> dict[str, Any]:
         actor_name = _editor_name(actor)
         if not reason.strip():
-            raise WorkflowError(422, "reason_required", "Укажите причину отзыва.")
+            raise WorkflowError(422, "reason_required", "Укажіть причину відкликання.")
         with self.workflow._transaction() as session:
             value = self._case(session, case_id)
             if value.publication_status != "published" or value.published_version is None:
-                raise WorkflowError(409, "publication_unavailable", "Нет действующей публикации для отзыва.")
+                raise WorkflowError(409, "publication_unavailable", "Немає чинної публікації, яку можна відкликати.")
             self._bump(session, value, expected_version)
             publication = session.get(CasePublication, (case_id, value.published_version))
             assert publication is not None
@@ -705,15 +782,15 @@ class CaseworkStore:
         """Use in the caller's existing transaction; never read mutable drafts."""
         value = session.get(Case, case_id)
         if value is None or value.published_version is None:
-            raise WorkflowError(404, "case_unavailable", "Опубликованный разбор недоступен.")
+            raise WorkflowError(404, "case_unavailable", "Опублікований розбір недоступний.")
         if value.publication_status == "withdrawn":
-            raise WorkflowError(410, "case_withdrawn", "Разбор отозван редакцией.")
+            raise WorkflowError(410, "case_withdrawn", "Редакція відкликала розбір.")
         publication = session.get(CasePublication, (case_id, value.published_version))
         snapshot = session.get(CaseSnapshot, (case_id, value.published_version))
         if publication is None or snapshot is None or publication.status != "published":
-            raise WorkflowError(404, "case_unavailable", "Опубликованный разбор недоступен.")
+            raise WorkflowError(404, "case_unavailable", "Опублікований розбір недоступний.")
         if publication.delivery_class != "PERSONAL_SUMMARY" or snapshot.payload["delivery_class"] != "PERSONAL_SUMMARY":
-            raise WorkflowError(403, "delivery_restricted", "Этот разбор недоступен в личном интерфейсе.")
+            raise WorkflowError(403, "delivery_restricted", "Цей розбір недоступний в інтерфейсі для особистих пристроїв.")
         return self._public(snapshot, publication)
 
     def public_cases(self) -> dict[str, Any]:
@@ -736,5 +813,5 @@ class CaseworkStore:
         with self.workflow._transaction() as session:
             result = self.current_public_case(session, case_id)
             if revision != result["revision"]:
-                raise WorkflowError(409, "case_replaced", "Опубликована новая версия разбора. Загрузите её заново.", latest_revision=result["revision"])
+                raise WorkflowError(409, "case_replaced", "Опубліковано нову версію розбору. Завантажте її знову.", latest_revision=result["revision"])
             return {"lease": self.workflow._lease(result["revision"])}

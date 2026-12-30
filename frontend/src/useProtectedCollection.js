@@ -57,16 +57,16 @@ export default function useProtectedCollection({ api, config, listPath, detailPa
       const result = await api(listPath, { signal: controller.signal });
       if (!alive.current || epoch !== listEpoch.current || controller.signal.aborted) return;
       const remaining = config.lease_seconds * 1000 - (performance.now() - started);
-      if (remaining <= 0) throw new ApiError('Срок просмотра списка истёк.', 0);
+      if (remaining <= 0) throw new ApiError('Час перегляду списку минув.', 0);
       const next = Array.isArray(result?.items) ? result.items : [];
       const byId = new Map(next.map((entry) => [entry.id, entry]));
-      if (selection.current && !byId.has(selection.current.id)) throw new ApiError('Материал больше не доступен.', 403);
+      if (selection.current && !byId.has(selection.current.id)) throw new ApiError('Матеріал більше недоступний.', 403);
       if (identity.current) {
         const fresh = byId.get(identity.current.id);
-        if (!fresh) throw new ApiError('Материал больше не доступен.', 403);
-        if (identity.current.hasCaseDependency && String(fresh.current_case_revision) !== String(identity.current.caseRevision)) throw new ApiError('Обновлено основание материала.', 409);
-        if (!allowBlocked && (fresh.basis_status === 'access_blocked' || fresh.available === false)) throw new ApiError('Основание материала больше не доступно.', 403);
-        if (Number(versionOf(fresh)) > Number(identity.current.version) && !(mutation.current?.id === identity.current.id && mutation.current.changesRevision)) throw new ApiError('Версия материала изменилась.', 409);
+        if (!fresh) throw new ApiError('Матеріал більше недоступний.', 403);
+        if (identity.current.hasCaseDependency && String(fresh.current_case_revision) !== String(identity.current.caseRevision)) throw new ApiError('Підставу статті оновлено.', 409);
+        if (!allowBlocked && (fresh.basis_status === 'access_blocked' || fresh.available === false)) throw new ApiError('Підстава статті більше недоступна.', 403);
+        if (Number(versionOf(fresh)) > Number(identity.current.version) && !(mutation.current?.id === identity.current.id && mutation.current.changesRevision)) throw new ApiError('Версія статті змінилася.', 409);
       }
       // The command can already have committed its next revision while its
       // response is in transit. Defer that revision observation, never a denial,
@@ -74,7 +74,7 @@ export default function useProtectedCollection({ api, config, listPath, detailPa
       if (mutation.current) return;
       latestList.current = { byId, observedAt: ++order.current };
       stop(['listRenew', 'listExpiry']);
-      timers.current.listExpiry = window.setTimeout(() => fail(new ApiError('Срок просмотра списка истёк.', 0)), remaining);
+      timers.current.listExpiry = window.setTimeout(() => fail(new ApiError('Час перегляду списку минув.', 0)), remaining);
       timers.current.listRenew = window.setTimeout(() => refresh(), Math.max(0, Math.min(config.renew_seconds * 1000, remaining - config.check_timeout_seconds * 1000 - 100)));
       setEntries((previous) => {
         const retained = previous.filter((entry) => byId.has(entry.id)).map((entry) => Number(versionOf(entry)) > Number(versionOf(byId.get(entry.id))) ? entry : byId.get(entry.id));
@@ -122,17 +122,17 @@ export default function useProtectedCollection({ api, config, listPath, detailPa
       }
     }
     function adopt(lease, expectedVersion, caseRevision, started) {
-      if (!lease || String(lease.revision) !== String(expectedVersion)) throw new ApiError('Версия материала изменилась.', 409);
-      if (caseRevision != null && String(lease.case_revision) !== String(caseRevision)) throw new ApiError('Обновлено основание материала.', 409);
+      if (!lease || String(lease.revision) !== String(expectedVersion)) throw new ApiError('Версія статті змінилася.', 409);
+      if (caseRevision != null && String(lease.case_revision) !== String(caseRevision)) throw new ApiError('Підставу статті оновлено.', 409);
       const seconds = Number(lease.expires_in);
-      if (!Number.isFinite(seconds) || seconds <= 0) throw new ApiError('Срок просмотра не подтверждён.', 0);
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new ApiError('Час перегляду не підтверджено.', 0);
       const dated = (Date.parse(lease.expires_at) - Date.parse(lease.server_time)) / 1000;
       const remaining = Math.min(config.lease_seconds, seconds, Number.isFinite(dated) ? dated : seconds) * 1000 - (performance.now() - started);
-      if (remaining <= 0) throw new ApiError('Срок просмотра материала истёк.', 0);
+      if (remaining <= 0) throw new ApiError('Час перегляду статті минув.', 0);
       if (mutation.current?.id === id) return;
       stop(['renew', 'expiry']);
       setCheckedAt(lease.server_time);
-      timers.current.expiry = window.setTimeout(() => { if (current()) fail(new ApiError('Срок просмотра материала истёк.', 0)); }, remaining);
+      timers.current.expiry = window.setTimeout(() => { if (current()) fail(new ApiError('Час перегляду статті минув.', 0)); }, remaining);
       const renewal = Number(lease.renew_after);
       renewDocument.current = () => renew(expectedVersion, caseRevision);
       timers.current.renew = window.setTimeout(() => renew(expectedVersion, caseRevision), Math.max(0, Math.min(Number.isFinite(renewal) && renewal > 0 ? renewal * 1000 : config.renew_seconds * 1000, remaining - config.check_timeout_seconds * 1000 - 100)));
@@ -142,14 +142,14 @@ export default function useProtectedCollection({ api, config, listPath, detailPa
       const result = await api(path, { signal: controller.signal });
       if (!current()) return;
       const next = result?.[resourceKey];
-      if (!next || next.id !== id) throw new ApiError('Сервер не подтвердил разрешённый материал.', 403);
+      if (!next || next.id !== id) throw new ApiError('Сервер не підтвердив доступ до статті.', 403);
       const snapshot = latestList.current;
       const listed = snapshot?.byId.get(id);
-      if (snapshot && snapshot.observedAt > requestOrder && !listed) throw new ApiError('Материал больше не доступен.', 403);
-      if (listed && Number(versionOf(listed)) > Number(versionOf(next))) throw new ApiError('Версия материала изменилась.', 409);
-      if (listed?.current_case_revision != null && Number(listed.current_case_revision) > Number(next.current_case_revision)) throw new ApiError('Обновлено основание материала.', 409);
-      if (snapshot?.observedAt > requestOrder && listed && Object.hasOwn(next, 'current_case_revision') && String(listed.current_case_revision) !== String(next.current_case_revision)) throw new ApiError('Обновлено основание материала.', 409);
-      if (!allowBlocked && (next.basis_status === 'access_blocked' || next.available === false)) throw new ApiError('Основание материала больше не доступно.', 403);
+      if (snapshot && snapshot.observedAt > requestOrder && !listed) throw new ApiError('Матеріал більше недоступний.', 403);
+      if (listed && Number(versionOf(listed)) > Number(versionOf(next))) throw new ApiError('Версія статті змінилася.', 409);
+      if (listed?.current_case_revision != null && Number(listed.current_case_revision) > Number(next.current_case_revision)) throw new ApiError('Підставу статті оновлено.', 409);
+      if (snapshot?.observedAt > requestOrder && listed && Object.hasOwn(next, 'current_case_revision') && String(listed.current_case_revision) !== String(next.current_case_revision)) throw new ApiError('Підставу статті оновлено.', 409);
+      if (!allowBlocked && (next.basis_status === 'access_blocked' || next.available === false)) throw new ApiError('Підстава статті більше недоступна.', 403);
       adopt(result.lease, versionOf(next), result.lease?.case_revision ?? next.current_case_revision, started);
       identity.current = { id, version: versionOf(next), caseRevision: next.current_case_revision, hasCaseDependency: Object.hasOwn(next, 'current_case_revision') };
       setDocument(next);

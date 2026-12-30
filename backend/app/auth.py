@@ -88,7 +88,7 @@ class AuthStore:
             }
         if (len(self.settings.editor_password) < 12 or len(self.settings.journalist_password) < 12
                 or hmac.compare_digest(self.settings.editor_password.encode(), self.settings.journalist_password.encode())):
-            raise HTTPException(503, "Учётные записи не настроены")
+            raise HTTPException(503, "Облікові записи ще не налаштовано")
         return {
             "editor": (self.settings.editor_password, "editor"),
             "journalist": (self.settings.journalist_password, "journalist"),
@@ -103,7 +103,7 @@ class AuthStore:
             db.execute("DELETE FROM auth_login_attempts WHERE since < ?", (now - 300,))
             row = db.execute("SELECT failures FROM auth_login_attempts WHERE bucket=?", (bucket,)).fetchone()
             if row and row["failures"] >= 10:
-                raise HTTPException(429, "Слишком много попыток. Повторите позже.")
+                raise HTTPException(429, "Забагато спроб. Спробуйте пізніше.")
             expected, role = configured.get(username, (secrets.token_urlsafe(32), ""))
             valid = hmac.compare_digest(password.encode(), expected.encode()) and bool(role)
             disabled = db.execute("SELECT 1 FROM auth_access WHERE username=? AND disabled_at IS NOT NULL", (username,)).fetchone()
@@ -112,7 +112,7 @@ class AuthStore:
                 db.execute("INSERT INTO auth_login_attempts(bucket,since,failures) VALUES(?,?,1) "
                            "ON CONFLICT(bucket) DO UPDATE SET failures=failures+1", (bucket, now))
                 db.commit()
-                raise HTTPException(401, "Неверное имя пользователя или пароль")
+                raise HTTPException(401, "Неправильне ім’я користувача або пароль")
             db.execute("DELETE FROM auth_login_attempts WHERE bucket=?", (bucket,))
             token = secrets.token_urlsafe(32)
             csrf = secrets.token_urlsafe(32)
@@ -125,7 +125,7 @@ class AuthStore:
 
     def session(self, token: str | None):
         if not token or len(token) > 256:
-            raise HTTPException(401, "Требуется вход")
+            raise HTTPException(401, "Увійдіть у свій обліковий запис")
         # A previous cookie cannot keep an unconfigured production app accessible.
         self._credentials()
         with self.connect() as db:
@@ -134,7 +134,7 @@ class AuthStore:
                              "AND NOT EXISTS (SELECT 1 FROM auth_access a WHERE a.username=s.username AND a.disabled_at IS NOT NULL)",
                              (self.digest(token), time.time(), self.realm)).fetchone()
         if not row:
-            raise HTTPException(401, "Сессия истекла или доступ прекращён")
+            raise HTTPException(401, "Сеанс завершився або доступ закрито")
         return Actor(row["username"], row["role"], row["session_id"]), row["csrf_token"]
 
     def revoke(self, actor: Actor):
@@ -143,7 +143,7 @@ class AuthStore:
 
     def revoke_user(self, username: str, by: str) -> int:
         if username not in ("editor", "journalist"):
-            raise HTTPException(404, "Пользователь не найден")
+            raise HTTPException(404, "Користувача не знайдено")
         with self.connect() as db:
             db.execute("INSERT INTO auth_access(username,disabled_at) VALUES(?,?) "
                        "ON CONFLICT(username) DO UPDATE SET disabled_at=excluded.disabled_at", (username, time.time()))
@@ -155,7 +155,7 @@ class AuthStore:
 
     def restore_user(self, username: str, by: str):
         if username not in ("editor", "journalist"):
-            raise HTTPException(404, "Пользователь не найден")
+            raise HTTPException(404, "Користувача не знайдено")
         with self.connect() as db:
             db.execute("UPDATE auth_access SET disabled_at=NULL WHERE username=?", (username,))
             db.execute("INSERT INTO auth_audit(actor,action,target,occurred_at) VALUES(?,?,?,?)",
@@ -172,5 +172,5 @@ def get_actor(request: Request) -> Actor:
 def require_editor(request: Request) -> Actor:
     actor = get_actor(request)
     if actor.role != "editor":
-        raise HTTPException(403, "Доступно только редактору")
+        raise HTTPException(403, "Доступно лише редактору")
     return actor

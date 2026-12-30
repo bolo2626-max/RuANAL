@@ -11,7 +11,7 @@ export class ApiError extends Error {
 
 export class StaleResponseError extends Error {
   constructor() {
-    super('Ответ относится к уже закрытому просмотру.');
+    super('Відповідь належить до вже закритого перегляду.');
     this.name = 'StaleResponseError';
   }
 }
@@ -22,15 +22,15 @@ function errorMessage(payload, status) {
   const detail = payload?.detail;
   if (typeof detail === 'string') return detail;
   if (typeof detail?.message === 'string') return detail.message;
-  if (Array.isArray(detail)) return detail.map((entry) => entry.msg).filter(Boolean).join('. ');
+  if (Array.isArray(detail)) return 'Перевірте заповнені поля.';
   return ({
-    401: 'Сессия завершилась. Войдите снова.',
-    403: 'Для этого действия нет доступа.',
-    404: 'Материал не найден или недоступен.',
-    409: 'Версия изменилась. Обновите данные перед продолжением.',
-    410: 'Карточка отозвана редакцией.',
-    422: 'Проверьте заполнение полей.',
-  })[status] || `Сервер не выполнил запрос (${status}).`;
+    401: 'Сесію завершено. Увійдіть знову.',
+    403: 'Немає доступу до цієї дії.',
+    404: 'Матеріал не знайдено або він недоступний.',
+    409: 'Версія змінилася. Оновіть дані, щоб продовжити.',
+    410: 'Редакція відкликала картку.',
+    422: 'Перевірте заповнені поля.',
+  })[status] || `Сервер не виконав запит (${status}).`;
 }
 
 /** One transport for public and authenticated requests. No response persistence. */
@@ -58,14 +58,14 @@ export async function requestJson(path, { method = 'GET', body, csrf, signal, ti
     const text = await response.text();
     if (text) {
       try { payload = JSON.parse(text); }
-      catch { throw new ApiError('Сервер вернул неожиданный ответ.', response.status); }
+      catch { throw new ApiError('Сервер повернув неочікувану відповідь.', response.status); }
     }
     if (!response.ok) throw new ApiError(errorMessage(payload, response.status), response.status, payload?.detail);
     return payload;
   } catch (error) {
-    if (timedOut) throw new ApiError('Сервер не ответил вовремя. Просмотр нужно проверить заново.', 0, { code: 'timeout' });
+    if (timedOut) throw new ApiError('Сервер не відповів вчасно. Перевірте доступ знову.', 0, { code: 'timeout' });
     if (error?.name === 'AbortError' || error instanceof ApiError) throw error;
-    throw new ApiError('Не удалось связаться с сервером. Проверьте подключение.', 0, { code: 'network' });
+    throw new ApiError('Не вдалося зв’язатися із сервером. Перевірте з’єднання.', 0, { code: 'network' });
   } finally {
     window.clearTimeout(timeout);
     signal?.removeEventListener('abort', forwardAbort);

@@ -1,0 +1,123 @@
+{
+  "browser": "158.0.8127.0",
+  "synthetic_only": true,
+  "model_quality_tested": false,
+  "method": "Fresh isolated stores; initial import, assistant preparation, editorial review, publication, authoring and approval through actual browser controls.",
+  "checks": [
+    {
+      "name": "desktop_feed_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 1440,
+      "document": 1440
+    },
+    {
+      "name": "ua_one_action_prepares_proposals_without_auto_editorial_decision",
+      "passed": true,
+      "proposals": 5
+    },
+    {
+      "name": "prepared_review_has_no_exposed_manual_text_fields",
+      "passed": true
+    },
+    {
+      "name": "mobile_prepared_review_390_no_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "mobile_ru_ua_quotes_stacked_in_same_claim",
+      "passed": true
+    },
+    {
+      "name": "selected_materials_and_individually_reviewed_findings_applied_without_typing",
+      "passed": true,
+      "typed_fields_for_case": 0
+    },
+    {
+      "name": "ui_separate_approval_and_publication",
+      "passed": true
+    },
+    {
+      "name": "ru_entry_proposes_existing_episode_without_silent_merge",
+      "passed": true
+    },
+    {
+      "name": "explicit_separate_ru_entry_prepares_grounded_proposals",
+      "passed": true
+    },
+    {
+      "name": "mobile_inline_correction_no_horizontal_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "ui_inline_correction_requires_fresh_review_and_preserves_original_model_plan",
+      "passed": true
+    },
+    {
+      "name": "mobile_published_investigation_no_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "journalist_direct_raw_and_ai_job_requests_denied",
+      "passed": true
+    },
+    {
+      "name": "mobile_article_editor_no_overflow",
+      "passed": true,
+      "viewport": 390,
+      "document": 390
+    },
+    {
+      "name": "journalist_generated_edited_saved_and_submitted_article",
+      "passed": true
+    },
+    {
+      "name": "editor_comment_only_change_is_protected_and_saved",
+      "passed": true
+    },
+    {
+      "name": "independent_specific_article_version_approval",
+      "passed": true,
+      "version": 6
+    },
+    {
+      "name": "offline_removes_open_article",
+      "passed": true
+    },
+    {
+      "name": "online_revalidates_without_browser_persistent_storage",
+      "passed": true,
+      "local": 0,
+      "session": 0,
+      "indexed": 0,
+      "workers": 0
+    },
+    {
+      "name": "withdrawing_ground_closes_dependent_article_and_server_delivery",
+      "passed": true
+    },
+    {
+      "name": "back_does_not_restore_withdrawn_article",
+      "passed": true
+    },
+    {
+      "name": "no_browser_runtime_errors",
+      "passed": true
+    }
+  ],
+  "screenshots": [
+    "01-select-message.png",
+    "02-prepared-investigation.png",
+    "03-mobile-claim-review.png",
+    "03b-mobile-inline-correction.png",
+    "04-journalist-investigation.png",
+    "05-editable-article.png",
+    "06-withdrawn-ground.png"
+  ],
+  "passed": true
+}

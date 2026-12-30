@@ -156,7 +156,7 @@ function button(text) {
 }
 
 function article() {
-  return host.querySelector('article[aria-label="Утверждённая карточка"]');
+  return host.querySelector('article[aria-label="Погоджена картка"]');
 }
 
 async function settle() {
@@ -219,8 +219,8 @@ afterEach(async () => {
 
 describe('journalist privacy lifecycle in the DOM', () => {
   it.each([
-    ['offline', 'Нет соединения'],
-    ['pagehide', 'Просмотр приостановлен'],
+    ['offline', 'Немає з’єднання'],
+    ['pagehide', 'Перегляд призупинено'],
   ])('%s removes the opened card and the protected data tree', async (eventName, gateTitle) => {
     await openCard();
     await act(async () => {
@@ -245,16 +245,16 @@ describe('journalist privacy lifecycle in the DOM', () => {
     await act(async () => { server.pendingCard.resolve(cardResponse(cardFixture())); });
     await settle();
     expectClosed();
-    expect(host.querySelector('h1')?.textContent).toBe('Просмотр приостановлен');
+    expect(host.querySelector('h1')?.textContent).toBe('Перегляд призупинено');
   });
 
   it('closes the selected body when a successful refreshed list no longer contains it', async () => {
     await openCard();
     server.cards = [];
-    await click(button('Обновить список'));
+    await click(button('Оновити список'));
     expect(server.requests.filter((entry) => entry.path === '/api/journalist/cards')).toHaveLength(2);
     expectClosed();
-    expect(host.querySelector('h1')?.textContent).toBe('Материал больше недоступен');
+    expect(host.querySelector('h1')?.textContent).toBe('Стаття більше недоступна');
   });
 
   it('does not restore a pending card response after a refreshed list withdraws it', async () => {
@@ -268,9 +268,9 @@ describe('journalist privacy lifecycle in the DOM', () => {
     // The card body has never arrived, so checking only the currently rendered
     // card would miss this withdrawal of the user's pending selection.
     server.cards = [];
-    await click(button('Обновить список'));
+    await click(button('Оновити список'));
     expectClosed();
-    expect(host.querySelector('h1')?.textContent).toBe('Материал больше недоступен');
+    expect(host.querySelector('h1')?.textContent).toBe('Стаття більше недоступна');
     expect(pendingRequest.signal.aborted).toBe(true);
 
     // A completed old response must not defeat the newer list decision, even
@@ -278,7 +278,7 @@ describe('journalist privacy lifecycle in the DOM', () => {
     await act(async () => { server.pendingCard.resolve(cardResponse(cardFixture())); });
     await settle();
     expectClosed();
-    expect(host.querySelector('h1')?.textContent).toBe('Материал больше недоступен');
+    expect(host.querySelector('h1')?.textContent).toBe('Стаття більше недоступна');
     expect(server.requests.filter((entry) => entry.path === '/api/journalist/cards/E1')).toHaveLength(1);
   });
 
@@ -286,13 +286,13 @@ describe('journalist privacy lifecycle in the DOM', () => {
     await openCard();
     server.card = cardFixture(13);
     server.cards = [server.card];
-    await click(button('Обновить список'));
+    await click(button('Оновити список'));
     expectClosed();
     expect(host.textContent).not.toContain(DETAIL(13));
-    expect(host.querySelector('h1')?.textContent).toBe('Опубликована новая версия');
+    expect(host.querySelector('h1')?.textContent).toBe('Опубліковано нову версію');
     expect(server.requests.filter((entry) => entry.path === '/api/journalist/cards/E1')).toHaveLength(1);
 
-    await click(button('Открыть актуальную версию'));
+    await click(button('Відкрити актуальну версію'));
     expect(article()).not.toBeNull();
     expect(article().textContent).toContain(DETAIL(13));
     expect(host.textContent).not.toContain(DETAIL(7));
@@ -302,18 +302,18 @@ describe('journalist privacy lifecycle in the DOM', () => {
   it('serializes logout and a later login so an old logout cannot clear the new session', async () => {
     await openCard();
     server.pendingLogout = deferred();
-    await click(button('Выйти'));
+    await click(button('Вийти'));
     expectClosed();
     expect(server.ordering).toEqual(['logout-started']);
-    const pendingLoginButton = button('Войти журналистом');
+    const pendingLoginButton = button('Увійти як журналіст');
     expect(pendingLoginButton.disabled).toBe(true);
     await click(pendingLoginButton);
     expect(server.requests.filter((entry) => entry.path === '/api/login')).toHaveLength(0);
 
     await act(async () => { server.pendingLogout.resolve(); });
     await settle();
-    expect(button('Войти журналистом').disabled).toBe(false);
-    await click(button('Войти журналистом'));
+    expect(button('Увійти як журналіст').disabled).toBe(false);
+    await click(button('Увійти як журналіст'));
     expect(server.ordering).toEqual(['logout-started', 'logout-finished', 'login-started']);
     expect(host.querySelector('[data-protected="true"]')).not.toBeNull();
     await click(button(TITLE));
